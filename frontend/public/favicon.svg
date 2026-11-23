@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <rect width="64" height="64" rx="6" fill="#100A15"/>
+  <rect x="9" y="9" width="46" height="46" fill="#FFFBF5"/>
+  <rect x="9" y="9" width="46" height="46" fill="none" stroke="#FE5B9B" stroke-width="3"/>
+  <text x="32" y="46" text-anchor="middle" font-family="'Barlow Condensed', Impact, sans-serif" font-size="34" font-weight="900" letter-spacing="-2" fill="#100A15">VI</text>
+  <path d="M46 9h9v9z" fill="#FE5B9B"/>
+</svg>

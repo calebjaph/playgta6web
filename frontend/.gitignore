@@ -1,0 +1,15 @@
+node_modules
+dist
+dist-ssr
+.env
+.env.local
+.env.*.local
+*.local
+.DS_Store
+*.log
+
+# Credenciales locales del panel (nunca se publican).
+server/users.json
+
+# Comprobantes y configuración privada de Yappy.
+server/payment-data/

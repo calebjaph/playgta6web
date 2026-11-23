@@ -1,0 +1,17 @@
+[
+  {
+    "username": "admin",
+    "password": "CAMBIAR-clave-admin-2026",
+    "role": "ADMIN"
+  },
+  {
+    "username": "vela",
+    "password": "CAMBIAR-clave-vela-2026",
+    "role": "PLAYER"
+  },
+  {
+    "username": "nina",
+    "password": "CAMBIAR-clave-nina-2026",
+    "role": "PLAYER"
+  }
+]
