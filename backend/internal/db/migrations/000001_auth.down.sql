@@ -1,0 +1,5 @@
+DROP TABLE IF EXISTS ws_tickets;
+DROP TABLE IF EXISTS invitations;
+DROP TABLE IF EXISTS refresh_tokens;
+DROP TABLE IF EXISTS settings;
+DROP TABLE IF EXISTS users;
