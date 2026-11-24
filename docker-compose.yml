@@ -1,0 +1,46 @@
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: ps5
+      POSTGRES_PASSWORD: ps5
+      POSTGRES_DB: ps5
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ps5"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  backend:
+    build: ./backend
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgres://ps5:ps5@postgres:5432/ps5?sslmode=disable
+      JWT_SECRET: local-dev-jwt-signing-key-not-for-prod
+      DEVICE_KEY: MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=
+      ORIGIN: http://127.0.0.1:8088
+      REGISTRATION_ENABLED: "true"
+      COOKIE_SECURE: "false"
+      TZ: Europe/Madrid
+      WEBRTC_UDP_MIN: "40200"
+      WEBRTC_UDP_MAX: "40400"
+    ports:
+      - "40200-40400:40200-40400/udp"
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+
+  frontend:
+    build: ./frontend
+    depends_on:
+      - backend
+    ports:
+      - "8088:80"
+
+volumes:
+  pgdata:

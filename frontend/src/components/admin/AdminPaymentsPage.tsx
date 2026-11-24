@@ -1,29 +1,11 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { ApiError, request } from '../../lib/api'
 import { useAuth } from '../../lib/auth'
-import type { AuthUser, Payment, PaymentHistoryPage } from '../../lib/types'
+import type { Payment, PaymentAccounts, PaymentHistoryPage } from '../../lib/types'
 import { GtaButton } from '../ui/GtaButton'
 import { PaymentHistory } from './PaymentHistory'
 
-export function AdminPaymentsPage({ user }: { user: AuthUser | null }) {
-  return (
-    <main className="mx-auto min-h-dvh w-full max-w-7xl px-5 py-8 sm:px-8">
-      <header className="mb-6 flex flex-wrap items-center justify-between gap-4 border-b border-cream/15 pb-5">
-        <h1 className="font-display text-4xl font-black uppercase text-cream sm:text-5xl">Administrar pagos</h1>
-        <a href="/" className="text-sm font-bold text-turquoise hover:text-cream">Volver a la sala</a>
-      </header>
-      {user?.role === 'ADMIN' ? (
-        <AdminPayments token={user.token} />
-      ) : (
-        <p className="panel-card p-5 text-sm text-cream/75">
-          Inicia sesión como administrador desde la sala para acceder a los pagos.
-        </p>
-      )}
-    </main>
-  )
-}
-
-function AdminPayments({ token }: { token: string }) {
+export function AdminPayments({ token }: { token: string }) {
   const { clearSession } = useAuth()
   const [query, setQuery] = useState({ status: 'pending', player: '', page: 1 })
   const [result, setResult] = useState<PaymentHistoryPage | null>(null)
@@ -31,6 +13,7 @@ function AdminPayments({ token }: { token: string }) {
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [receipt, setReceipt] = useState<{ payment: Payment; url: string } | null>(null)
+  const [draft, setDraft] = useState<PaymentAccounts | null>(null)
 
   useEffect(() => {
     if (busy) return
@@ -39,7 +22,7 @@ function AdminPayments({ token }: { token: string }) {
 
     async function refresh() {
       try {
-        const data = await request<PaymentHistoryPage>(`payments/history?${params}`, {
+        const data = await request<PaymentHistoryPage>(`admin/payments?${params}`, {
           token,
           signal: AbortSignal.any([controller.signal, AbortSignal.timeout(5000)]),
         })
@@ -80,18 +63,23 @@ function AdminPayments({ token }: { token: string }) {
     }
   }
 
-  function saveRecipient(event: FormEvent<HTMLFormElement>) {
+  useEffect(() => {
+    if (draft || !result?.accounts) return
+    setDraft(result.accounts)
+  }, [draft, result])
+
+  function saveAccounts(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    const recipient = new FormData(event.currentTarget).get('recipient')
+    if (!draft) return
     void run(async () => {
-      await request('payments/yappy', { token, body: { recipient } })
-      setNotice('Destino de Yappy guardado.')
+      await request('admin/payments/methods', { token, body: draft })
+      setNotice('Métodos de pago guardados.')
     })
   }
 
   function showProof(payment: Payment) {
     void run(async () => {
-      const response = await fetch(`/api/payments/proof/${payment.id}`, {
+      const response = await fetch(`/api/v1/admin/payments/${payment.id}/proof`, {
         headers: { Authorization: `Bearer ${token}` },
         signal: AbortSignal.timeout(10_000),
       })
@@ -102,7 +90,7 @@ function AdminPayments({ token }: { token: string }) {
 
   function review(id: string, approve: boolean, reason?: string) {
     void run(async () => {
-      await request('payments/review', { token, body: { id, approve, reason } })
+      await request(`admin/payments/${id}/review`, { token, body: { approve, reason } })
       setReceipt(null)
       setNotice(approve ? 'Pago aprobado. El turno quedó habilitado.' : 'Pago rechazado.')
     })
@@ -113,14 +101,48 @@ function AdminPayments({ token }: { token: string }) {
       {error && <p className="mb-4 text-sm text-coral" role="alert">{error}</p>}
       {notice && <p className="mb-4 text-sm text-turquoise" role="status">{notice}</p>}
       {result ? (
-        <div className="grid items-start gap-5 lg:grid-cols-[270px_minmax(0,1fr)]">
-          <form className="panel-card grid gap-3 p-4" onSubmit={saveRecipient}>
-            <h2 className="font-bold text-cream">Cuenta receptora de Yappy</h2>
-            <label className="panel-field">
-              Alias o número
-              <input name="recipient" defaultValue={result.recipient} required maxLength={80} />
-            </label>
-            <GtaButton type="submit" size="sm" disabled={busy}>Guardar destino</GtaButton>
+        <div className="grid items-start gap-5 lg:grid-cols-[340px_minmax(0,1fr)]">
+          <form className="panel-card grid gap-4 p-4" onSubmit={saveAccounts}>
+            <h2 className="font-bold text-cream">Métodos de pago</h2>
+            <p className="text-sm text-cream/70">Activa los que quieras ofrecer. El jugador elige uno y sube el comprobante.</p>
+            <fieldset className="grid gap-2 border border-cream/15 p-3">
+              <legend className="px-1 text-sm text-cream">Yappy</legend>
+              <label className="flex items-center gap-2 text-sm normal-case tracking-normal text-cream">
+                <input type="checkbox" checked={draft?.yappy.enabled ?? false} onChange={(event) => setDraft((current) => current && ({ ...current, yappy: { ...current.yappy, enabled: event.target.checked } }))} />
+                Recibir por Yappy
+              </label>
+              <label className="panel-field">
+                Alias o número
+                <input value={draft?.yappy.alias ?? ''} maxLength={80} onChange={(event) => setDraft((current) => current && ({ ...current, yappy: { ...current.yappy, alias: event.target.value } }))} />
+              </label>
+            </fieldset>
+            <fieldset className="grid gap-2 border border-cream/15 p-3">
+              <legend className="px-1 text-sm text-cream">Transferencia</legend>
+              <label className="flex items-center gap-2 text-sm normal-case tracking-normal text-cream">
+                <input type="checkbox" checked={draft?.bank.enabled ?? false} onChange={(event) => setDraft((current) => current && ({ ...current, bank: { ...current.bank, enabled: event.target.checked } }))} />
+                Recibir por banco
+              </label>
+              <label className="panel-field">
+                Banco
+                <input value={draft?.bank.bank ?? ''} maxLength={80} onChange={(event) => setDraft((current) => current && ({ ...current, bank: { ...current.bank, bank: event.target.value } }))} />
+              </label>
+              <label className="panel-field">
+                Titular
+                <input value={draft?.bank.holder ?? ''} maxLength={80} onChange={(event) => setDraft((current) => current && ({ ...current, bank: { ...current.bank, holder: event.target.value } }))} />
+              </label>
+              <label className="panel-field">
+                Número de cuenta
+                <input value={draft?.bank.account ?? ''} maxLength={40} onChange={(event) => setDraft((current) => current && ({ ...current, bank: { ...current.bank, account: event.target.value } }))} />
+              </label>
+              <label className="panel-field">
+                Tipo
+                <select value={draft?.bank.accountType || 'ahorro'} onChange={(event) => setDraft((current) => current && ({ ...current, bank: { ...current.bank, accountType: event.target.value } }))}>
+                  <option value="ahorro">Ahorro</option>
+                  <option value="corriente">Corriente</option>
+                </select>
+              </label>
+            </fieldset>
+            <GtaButton type="submit" size="sm" disabled={busy || !draft}>Guardar métodos</GtaButton>
           </form>
           <section className="panel-card min-w-0 p-4 sm:p-5" aria-label="Historial de pagos">
             <PaymentHistory

@@ -1,3 +1,5 @@
+# Red de la PS5. No arranca en un Mac con Docker Desktop: la interfaz parent y la
+# subred tienen que ser las de la LAN real. Para probar la sala usa el compose de la raíz.
 services:
   postgres:
     image: postgres:16
@@ -24,7 +26,7 @@ services:
       JWT_SECRET_FILE: /run/secrets/jwt_secret
       DEVICE_KEY_FILE: /run/secrets/device_key
       ORIGIN: http://192.168.1.10:8080
-      REGISTRATION_ENABLED: "false"
+      REGISTRATION_ENABLED: "true"
       COOKIE_SECURE: "false"
       WEBRTC_PUBLIC_IP: 192.168.1.50
       WEBRTC_UDP_MIN: "40200"

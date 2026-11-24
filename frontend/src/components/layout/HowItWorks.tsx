@@ -11,8 +11,8 @@ const steps = [
   {
     number: '02 / ESPERA',
     symbol: <Timer className="size-9" aria-hidden="true" />,
-    title: 'La cola es justa',
-    copy: 'Sólo el primero de la cola controla la PS5. El resto ve la partida. Entras a la cola cuando el administrador confirma tu pago.',
+    title: 'Elige tu fila',
+    copy: 'Únete gratis o usa un pase aprobado para entrar a la fila prioritaria. El turno en curso se completa antes de llamar al siguiente.',
   },
   {
     number: '03 / JUEGA',
@@ -43,7 +43,7 @@ export function HowItWorks({
           </h2>
         </div>
         <p className="max-w-xs text-sm leading-relaxed text-cream/45">
-          Ver el stream es gratis. Para jugar, elige un paquete y paga por Yappy.
+          Juega gratis por la fila de la comunidad. El pase prioritario es opcional.
         </p>
       </div>
 
@@ -86,8 +86,8 @@ export function HowItWorks({
           </h2>
           <p className="mt-3 max-w-lg text-sm font-medium leading-relaxed text-ink/70">
             {authenticated
-              ? 'Mira el stream o elige un paquete para entrar a la cola.'
-              : 'Crea tu cuenta gratis, elige un paquete y sube tu comprobante de Yappy.'}
+              ? 'Únete a la fila gratis o elige un pase prioritario.'
+              : 'Crea tu cuenta gratis para entrar a la fila de la comunidad.'}
           </p>
         </div>
         <div className="relative mt-6 flex shrink-0 flex-wrap items-center gap-3 lg:mt-0">

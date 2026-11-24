@@ -36,8 +36,8 @@ func TestLoadAcceptsBase64DeviceKey(t *testing.T) {
 	if cfg.ClaimTimeout.Seconds() != 60 || cfg.ConnectTimeout.Seconds() != 45 || cfg.ReconnectGrace.Seconds() != 30 {
 		t.Fatalf("timeouts %+v", cfg)
 	}
-	if cfg.RegistrationEnabled {
-		t.Fatal("registration must default off")
+	if !cfg.RegistrationEnabled {
+		t.Fatal("registration defaults on")
 	}
 	if len(cfg.TurnDurationsMin) != 3 || cfg.TurnDurationsMin[0] != 10 {
 		t.Fatalf("durations %v", cfg.TurnDurationsMin)

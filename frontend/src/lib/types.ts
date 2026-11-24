@@ -1,4 +1,4 @@
-export type Role = 'PLAYER' | 'ADMIN'
+export type Role = 'PLAYER' | 'ADMIN' | 'VIEWER'
 
 export type FriendStatus = 'Jugando' | 'Esperando' | 'Desconectado'
 
@@ -21,6 +21,7 @@ export interface Friend {
   username: string
   role: Role
   status: FriendStatus
+  priority?: boolean
 }
 
 export type TurnPhase = 'idle' | 'paused' | 'running'
@@ -30,9 +31,22 @@ export interface PaymentPlan {
   dollars: number
 }
 
+export interface PaymentMethod {
+  id: 'yappy' | 'bank' | string
+  label: string
+  detail: string
+}
+
+export interface PaymentAccounts {
+  yappy: { enabled: boolean; alias: string }
+  bank: { enabled: boolean; bank: string; holder: string; account: string; accountType: 'ahorro' | 'corriente' | string }
+}
+
 export interface Payment extends PaymentPlan {
   id: string
   playerId: string
+  username?: string
+  method?: string
   recipient: string
   status: 'pending' | 'approved' | 'playing' | 'used' | 'rejected'
   createdAt: number
@@ -44,6 +58,8 @@ export interface Payment extends PaymentPlan {
 
 export interface PaymentHistoryPage {
   recipient: string
+  accounts: PaymentAccounts
+  methods: PaymentMethod[]
   counts: { pending: number; approved: number; rejected: number }
   total: number
   page: number
@@ -71,6 +87,46 @@ export interface TurnState {
   registrationOpen: boolean
   /** Alguien sin sesión puede ver el WHEP público. */
   publicStream: boolean
+  deviceId: string | null
+  devices: ConsoleDevice[]
+  durationsMin: number[]
+  approvedMinutes: number
+  freeMinutes: number
+  freeEstimate: QueueEstimate | null
+  priorityEstimate: QueueEstimate | null
+  locked: boolean
+  bootstrap: boolean
+  mine: QueueTurn | null
+  currentTurnId: string | null
+  nextTurnId: string | null
+}
+
+export type QueueKind = 'free' | 'priority'
+
+export interface QueueEstimate {
+  position: number
+  waitSec: number
+}
+
+export interface ConsoleDevice {
+  id: string
+  name: string
+  host: string
+  status: string
+}
+
+export interface QueueTurn {
+  id: string
+  userId: string
+  username: string
+  role?: string
+  deviceId: string
+  durationMin: number
+  priority: boolean
+  position: number
+  status: string
+  endsAt?: string
+  claimDeadline?: string
 }
 
 export type StreamState = 'connecting' | 'live' | 'reconnecting' | 'error'

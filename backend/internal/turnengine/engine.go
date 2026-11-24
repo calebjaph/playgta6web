@@ -79,6 +79,7 @@ type Turn struct {
 	Username        string
 	Role            string
 	DurationMin     int
+	Priority        bool
 	Status          string
 	QueuedAt        time.Time
 	QueuePosition   int
@@ -143,6 +144,15 @@ func IsOccupant(status string) bool {
 // Enqueue appends a user. When the console is free the new turn is promoted
 // to ready in the same call.
 func (s *State) Enqueue(now time.Time, userID uuid.UUID, username, role string, deviceID uuid.UUID, duration int, q Quota) (*Turn, []Effect, error) {
+	return s.enqueue(now, userID, username, role, deviceID, duration, q, false)
+}
+
+// EnqueuePriority joins the priority queue or upgrades the caller's waiting turn.
+func (s *State) EnqueuePriority(now time.Time, userID uuid.UUID, username, role string, deviceID uuid.UUID, duration int, q Quota) (*Turn, []Effect, error) {
+	return s.enqueue(now, userID, username, role, deviceID, duration, q, true)
+}
+
+func (s *State) enqueue(now time.Time, userID uuid.UUID, username, role string, deviceID uuid.UUID, duration int, q Quota, priority bool) (*Turn, []Effect, error) {
 	if s.Locked {
 		return nil, nil, code(CodeQueueLocked)
 	}
@@ -155,7 +165,8 @@ func (s *State) Enqueue(now time.Time, userID uuid.UUID, username, role string, 
 	if max, ok := s.Params.MaxDurationByRole[role]; ok && max > 0 && duration > max {
 		return nil, nil, code(CodeDurationNotAllowed)
 	}
-	if s.liveFor(userID) != nil {
+	existing := s.liveFor(userID)
+	if existing != nil && (!priority || existing.Priority || existing.Status != StatusQueued) {
 		return nil, nil, code(CodeAlreadyQueued)
 	}
 	if s.Params.MaxTurnsPerDay > 0 && q.StartedToday >= s.Params.MaxTurnsPerDay {
@@ -164,11 +175,17 @@ func (s *State) Enqueue(now time.Time, userID uuid.UUID, username, role string, 
 	if s.cooldownApplies(now, q) {
 		return nil, nil, code(CodeCooldown)
 	}
-	t := Turn{
-		ID: s.id(), UserID: userID, DeviceID: deviceID, Username: username, Role: role,
-		DurationMin: duration, Status: StatusQueued, QueuedAt: now,
+	position := s.queuedCount() + 1
+	if existing == nil {
+		s.Turns = append(s.Turns, Turn{
+			ID: s.id(), UserID: userID, DeviceID: deviceID, Username: username, Role: role,
+			DurationMin: duration, Priority: priority, Status: StatusQueued, QueuedAt: now, QueuePosition: position,
+		})
+	} else {
+		existing.DurationMin = duration
+		existing.Priority = true
+		existing.QueuePosition = position
 	}
-	s.Turns = append(s.Turns, t)
 	s.reposition()
 	var ev []Effect
 	ev = append(ev, s.promote(now)...)
@@ -197,6 +214,7 @@ func (s *State) Cancel(now time.Time, userID uuid.UUID) ([]Effect, error) {
 		return nil, nil
 	}
 	ev := s.terminate(t, now, StatusCancelled, ReasonCancelled)
+	s.reposition()
 	ev = append(ev, s.promote(now)...)
 	s.noteIdle(now)
 	return ev, nil
@@ -354,6 +372,7 @@ func (s *State) Skip(now time.Time, turnID uuid.UUID) ([]Effect, error) {
 		return nil, code(CodeNotYourTurn)
 	}
 	ev := s.terminate(t, now, StatusCancelled, ReasonSkipped)
+	s.reposition()
 	ev = append(ev, s.promote(now)...)
 	s.noteIdle(now)
 	return ev, nil
@@ -392,6 +411,7 @@ func (s *State) DeactivateUser(now time.Time, userID uuid.UUID) []Effect {
 		status = StatusEndedByAdmin
 	}
 	ev := s.terminate(t, now, status, ReasonDeactivated)
+	s.reposition()
 	ev = append(ev, s.promote(now)...)
 	s.noteIdle(now)
 	return ev
@@ -412,7 +432,7 @@ func (s *State) ClearQueue(now time.Time) []Effect {
 
 // Reorder sets the queue order. ids must be exactly the queued turn ids.
 func (s *State) Reorder(ids []uuid.UUID) error {
-	queued := s.queued()
+	queued := s.Queued()
 	if len(ids) != len(queued) {
 		return code(CodeNotYourTurn)
 	}
@@ -430,6 +450,7 @@ func (s *State) Reorder(ids []uuid.UUID) error {
 			s.Turns[i].QueuePosition = pos[s.Turns[i].ID]
 		}
 	}
+	s.reposition()
 	return nil
 }
 
@@ -596,7 +617,8 @@ func (s *State) byID(id uuid.UUID) *Turn {
 	return nil
 }
 
-func (s *State) queued() []*Turn {
+// Queued lists waiting turns in the order they will be called.
+func (s *State) Queued() []*Turn {
 	var out []*Turn
 	for i := range s.Turns {
 		if s.Turns[i].Status == StatusQueued {
@@ -604,6 +626,12 @@ func (s *State) queued() []*Turn {
 		}
 	}
 	slices.SortFunc(out, func(a, b *Turn) int {
+		if a.Priority != b.Priority {
+			if a.Priority {
+				return -1
+			}
+			return 1
+		}
 		if a.QueuePosition != b.QueuePosition {
 			return a.QueuePosition - b.QueuePosition
 		}
@@ -613,17 +641,25 @@ func (s *State) queued() []*Turn {
 }
 
 func (s *State) firstQueued() *Turn {
-	q := s.queued()
+	q := s.Queued()
 	if len(q) == 0 {
 		return nil
 	}
 	return q[0]
 }
 
-func (s *State) queuedCount() int { return len(s.queued()) }
+func (s *State) queuedCount() int {
+	count := 0
+	for _, turn := range s.Turns {
+		if turn.Status == StatusQueued {
+			count++
+		}
+	}
+	return count
+}
 
 func (s *State) reposition() {
-	q := s.queued()
+	q := s.Queued()
 	for i, t := range q {
 		t.QueuePosition = i + 1
 	}
@@ -664,7 +700,7 @@ func (s *State) Ahead(userID uuid.UUID, now time.Time) (position, ahead, waitSec
 		}
 	}
 	wait := rem
-	for _, t := range s.queued() {
+	for _, t := range s.Queued() {
 		if t.UserID == userID {
 			return t.QueuePosition, t.QueuePosition - 1, wait, rem
 		}

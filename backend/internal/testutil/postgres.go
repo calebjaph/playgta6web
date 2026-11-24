@@ -85,7 +85,7 @@ func Truncate(t *testing.T, pool *pgxpool.Pool) {
 	t.Helper()
 	ctx := context.Background()
 	_, err := pool.Exec(ctx, `
-		TRUNCATE turn_events, sessions, turns, ws_tickets, invitations,
+		TRUNCATE turn_events, sessions, turns, payments, ws_tickets, invitations,
 		         refresh_tokens, devices, users, settings CASCADE`)
 	if err != nil {
 		t.Fatal(err)

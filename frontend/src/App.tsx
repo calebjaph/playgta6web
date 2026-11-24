@@ -1,30 +1,32 @@
-import { lazy, Suspense, useEffect, useState } from 'react'
-import { Eye, Gamepad2, LoaderCircle, WifiOff } from 'lucide-react'
+import { useEffect, useState } from 'react'
+import { Crown, Eye, Gamepad2, LoaderCircle, WifiOff } from 'lucide-react'
 import { AccessPanel, type AccessMode } from './components/auth/AccessPanel'
+import { ControlGuide } from './components/game/ControlGuide'
 import { VideoPlayer } from './components/game/VideoPlayer'
 import { HeroLive } from './components/layout/HeroLive'
 import { HowItWorks } from './components/layout/HowItWorks'
+import { LeonidaMap } from './components/layout/LeonidaMap'
 import { SiteFooter } from './components/layout/SiteFooter'
 import { SiteHeader } from './components/layout/SiteHeader'
+import { AdminShell } from './components/admin/AdminShell'
 import { AdminPanel } from './components/room/AdminPanel'
 import { EndOfTurnOverlay } from './components/room/EndOfTurnOverlay'
 import { FriendsPanel } from './components/room/FriendsPanel'
 import { NowPlayingBar } from './components/room/NowPlayingBar'
 import { PaymentPanel } from './components/room/PaymentPanel'
+import { PlayPanel } from './components/room/PlayPanel'
 import { PlayerHud } from './components/room/PlayerHud'
 import { PlayerStatusCard } from './components/room/PlayerStatusCard'
 import { QueuePanel } from './components/room/QueuePanel'
 import { StatusTicker, type TickerTone } from './components/room/StatusTicker'
 import { GtaButton } from './components/ui/GtaButton'
+import { usePlaySession } from './hooks/usePlaySession'
 import { useTurn } from './hooks/useTurn'
 import { useAuth } from './lib/auth'
 import { focusRing } from './lib/cn'
-import { formatClock } from './lib/format'
+import { formatClock, formatDollars } from './lib/format'
 import type { AuthUser, StreamState, StreamStats } from './lib/types'
 
-const AdminPaymentsPage = lazy(() =>
-  import('./components/admin/AdminPaymentsPage').then(({ AdminPaymentsPage }) => ({ default: AdminPaymentsPage })),
-)
 
 const gutter = 'mx-auto w-full max-w-[1650px] px-[clamp(20px,5.5vw,94px)]'
 
@@ -41,10 +43,13 @@ function Room({ user }: { user: AuthUser | null }) {
     showExpired,
     expiredId,
   } = useTurn(user?.token, clearSession)
+  const play = usePlaySession(user?.token, state)
   const [streamState, setStreamState] = useState<StreamState>('connecting')
   const [stats, setStats] = useState<StreamStats | null>(null)
   const [accessMode, setAccessMode] = useState<AccessMode | null>(null)
   const [chosenPlan, setChosenPlan] = useState<number | null>(null)
+  const [priorityOpen, setPriorityOpen] = useState(false)
+  const [guideOpen, setGuideOpen] = useState(false)
 
   const authenticated = Boolean(user)
   const ownsTurn = authenticated && isMyTurn
@@ -57,8 +62,13 @@ function Room({ user }: { user: AuthUser | null }) {
   const time = formatClock(remainingMs)
   const paused = state?.phase === 'paused'
   const queuePosition = user && state ? state.queue.indexOf(user.id) : -1
-  const registrationOpen = state?.registrationOpen !== false
+  const registrationOpen = Boolean(state?.registrationOpen)
+  const bootstrap = Boolean(state?.bootstrap)
   const chosenPackage = state?.plans?.find(({ minutes }) => minutes === chosenPlan)
+  const deviceId = state?.deviceId
+  const roomAvailable = Boolean(connected && deviceId && !state?.locked && state?.devices[0]?.status !== 'off')
+  const mine = state?.mine
+  const canUsePass = roomAvailable && (!mine || (mine.status === 'queued' && !mine.priority))
 
   const ticker: { message: string; tone: TickerTone } = !connected
     ? { message: 'VICE CITY PRIVATE LOBBY · SIN CONEXIÓN CON EL SERVIDOR · RECUPERANDO SALA', tone: 'offline' }
@@ -72,8 +82,8 @@ function Room({ user }: { user: AuthUser | null }) {
       : paused
         ? { message: `TURNO EN PAUSA · ${time} RESTANTES · EL ADMIN CONTROLA EL RELOJ`, tone: 'paused' }
         : state?.queue.length
-          ? { message: 'VICE CITY PRIVATE LOBBY · EL ADMIN DEBE INICIAR EL PRÓXIMO TURNO', tone: 'waiting' }
-          : { message: 'VICE CITY PRIVATE LOBBY · MIRA EN DIRECTO O RESERVA TU TURNO', tone: 'waiting' }
+          ? { message: 'VICE CITY PRIVATE LOBBY · TURNOS EN ESPERA', tone: 'waiting' }
+          : { message: 'VICE CITY PRIVATE LOBBY · ÚNETE A LA FILA GRATIS', tone: 'waiting' }
 
   const ownerName = owner?.username
 
@@ -93,8 +103,11 @@ function Room({ user }: { user: AuthUser | null }) {
 
   useEffect(() => {
     if (user) setAccessMode(null)
-    if (user?.role === 'PLAYER' && chosenPlan !== null) document.getElementById('pagos')?.scrollIntoView()
-  }, [user, chosenPlan])
+  }, [user])
+
+  useEffect(() => {
+    if (user?.role === 'PLAYER' && chosenPlan !== null) setPriorityOpen(true)
+  }, [user?.role, chosenPlan])
 
   function openAccess(mode: AccessMode = 'login') {
     setAccessMode(mode)
@@ -123,8 +136,10 @@ function Room({ user }: { user: AuthUser | null }) {
         <SiteHeader
           user={user}
           registrationOpen={registrationOpen}
+          bootstrap={bootstrap}
           onAccess={openAccess}
           onLogout={logout}
+          onPriority={() => setPriorityOpen(true)}
         />
       </div>
 
@@ -151,9 +166,12 @@ function Room({ user }: { user: AuthUser | null }) {
               <VideoPlayer
                 title="GTA 6"
                 token={user?.token}
-                publicView={state?.publicStream !== false}
+                publicView={false}
                 isMyTurn={hasControl}
+                inputSuspended={guideOpen}
                 turnEpoch={state?.epoch ?? 0}
+                signalUrl={play.link?.url}
+                iceServers={play.link?.ice}
                 onStateChange={setStreamState}
                 onStats={setStats}
               />
@@ -184,8 +202,8 @@ function Room({ user }: { user: AuthUser | null }) {
               />
             )}
 
-            {authenticated && <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-cream/10 px-4 py-3 text-sm">
-              {ownsTurn ? (
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-cream/10 px-4 py-3 text-sm">
+              {authenticated && (ownsTurn ? (
                 <>
                   <button
                     type="button"
@@ -214,8 +232,20 @@ function Room({ user }: { user: AuthUser | null }) {
                   <Eye className="size-3.5 text-sun" aria-hidden="true" />
                   Modo espectador: ves la partida, pero el teclado y el ratón no envían órdenes.
                 </span>
-              )}
-            </div>}
+              ))}
+              <GtaButton
+                size="sm"
+                variant="ghost"
+                iconLeft={<Gamepad2 />}
+                className="ml-auto"
+                onClick={() => {
+                  if (document.pointerLockElement) document.exitPointerLock()
+                  setGuideOpen(true)
+                }}
+              >
+                Guía de controles
+              </GtaButton>
+            </div>
           </section>
 
           <aside className="grid gap-5" aria-label="Acceso y administración">
@@ -230,7 +260,7 @@ function Room({ user }: { user: AuthUser | null }) {
                   <>
                     {chosenPackage && (
                       <p className="px-4 pt-4 text-sm text-cream/75">
-                        Tu paquete por Yappy · ${chosenPackage.dollars} / {chosenPackage.minutes} min.
+                        Tu paquete · {formatDollars(chosenPackage.dollars)} / {chosenPackage.minutes} min.
                         Inicia sesión o crea tu cuenta para continuar.
                       </p>
                     )}
@@ -238,26 +268,50 @@ function Room({ user }: { user: AuthUser | null }) {
                       mode={accessMode}
                       onModeChange={setAccessMode}
                       registrationOpen={registrationOpen}
+                      bootstrap={bootstrap}
                     />
                   </>
                 ) : (
-                  <div className="border-t border-cream/10 p-4">
+                  <div className="grid gap-2 border-t border-cream/10 p-4">
                     <GtaButton
                       fullWidth
                       iconLeft={<Gamepad2 />}
-                      onClick={() => document.getElementById('pagos')?.scrollIntoView({ behavior: 'smooth' })}
+                      onClick={() => {
+                        setChosenPlan(null)
+                        openAccess(registrationOpen ? 'register' : 'login')
+                      }}
                     >
-                      Ver paquetes y pagar
+                      Jugar gratis
+                    </GtaButton>
+                    <GtaButton fullWidth variant="ghost" iconLeft={<Crown />} onClick={() => setPriorityOpen(true)}>
+                      Pase prioritario
                     </GtaButton>
                   </div>
                 )}
               </section>
             )}
 
-            {user && (
-              <a href={user.role === 'ADMIN' ? '/admin/pagos' : '#pagos'} className="panel-card px-4 py-3 text-sm font-bold text-turquoise hover:text-cream">
-                {user.role === 'ADMIN' ? 'Administrar pagos y comprobantes' : 'Comprar turno o consultar mi pago'}
+            {user?.role === 'ADMIN' && (
+              <a href="/admin" className="panel-card px-4 py-3 text-sm font-bold text-turquoise hover:text-cream">
+                Módulo de admin: consola, pagos y usuarios
               </a>
+            )}
+
+            {user && user.role !== 'VIEWER' && state && (
+              <PlayPanel
+                state={state}
+                admin={user.role === 'ADMIN'}
+                notice={play.notice}
+                onJoin={async (id, minutes, queue) => {
+                  await play.join(id, minutes, queue)
+                  refresh()
+                }}
+                onLeave={async () => {
+                  await play.leave()
+                  refresh()
+                }}
+                onPriority={() => setPriorityOpen(true)}
+              />
             )}
 
             {user?.role === 'ADMIN' && state && (
@@ -289,19 +343,28 @@ function Room({ user }: { user: AuthUser | null }) {
           </aside>
         </div>
 
-        {user?.role !== 'ADMIN' && (
-          <div className="mt-4">
-            <PaymentPanel
-              key={user?.token ?? 'guest'}
-              user={user}
-              publicPlans={state?.plans ?? []}
-              initialMinutes={chosenPlan}
-              onChoose={(minutes) => {
-                setChosenPlan(minutes)
-                openAccess(registrationOpen ? 'register' : 'login')
-              }}
-            />
-          </div>
+        <ControlGuide open={guideOpen} yourTurn={ownsTurn} onClose={() => setGuideOpen(false)} />
+
+        {(!user || user.role === 'PLAYER') && (
+          <PaymentPanel
+            key={user?.id ?? 'guest'}
+            user={user}
+            open={priorityOpen}
+            publicPlans={state?.plans ?? []}
+            initialMinutes={chosenPlan}
+            quote={roomAvailable ? state?.priorityEstimate ?? null : null}
+            onChoose={(minutes) => {
+              setChosenPlan(minutes)
+              setPriorityOpen(false)
+              openAccess(registrationOpen ? 'register' : 'login')
+            }}
+            onClose={() => setPriorityOpen(false)}
+            onUsePass={canUsePass && deviceId ? async (minutes) => {
+              await play.join(deviceId, minutes, 'priority')
+              setPriorityOpen(false)
+              refresh()
+            } : undefined}
+          />
         )}
 
         <section
@@ -322,6 +385,8 @@ function Room({ user }: { user: AuthUser | null }) {
             </section>
           )}
         </section>
+
+        <LeonidaMap />
 
         <HowItWorks
           authenticated={authenticated}
@@ -356,8 +421,8 @@ function BootScreen() {
 export default function App() {
   const { user, checking } = useAuth()
   if (checking) return <BootScreen />
-  if (/^\/admin\/pagos\/?$/.test(window.location.pathname)) {
-    return <Suspense fallback={<BootScreen />}><AdminPaymentsPage user={user} /></Suspense>
+  if (/^\/admin(\/.*)?$/.test(window.location.pathname)) {
+    return <AdminShell user={user} />
   }
   return <Room user={user} />
 }

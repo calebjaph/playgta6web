@@ -263,6 +263,50 @@ func (s *Service) CreateUser(ctx context.Context, actorID *uuid.UUID, username, 
 	return u, nil
 }
 
+// Register creates a player while open registration is on. The first account is still an admin.
+func (s *Service) Register(ctx context.Context, username, password string, now time.Time) (User, error) {
+	if len(username) < 3 || len(username) > 32 || len(password) < 10 {
+		return User{}, fmt.Errorf("invalid username or password")
+	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return User{}, err
+	}
+	defer tx.Rollback(ctx)
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(42)`); err != nil {
+		return User{}, err
+	}
+	var n int
+	if err := tx.QueryRow(ctx, `SELECT count(*) FROM users`).Scan(&n); err != nil {
+		return User{}, err
+	}
+	role := RolePlayer
+	if n == 0 {
+		role = RoleAdmin
+	}
+	hash, err := Hash(password, s.params)
+	if err != nil {
+		return User{}, err
+	}
+	var u User
+	err = tx.QueryRow(ctx, `
+		INSERT INTO users (username, password_hash, role, created_at)
+		VALUES ($1, $2, $3, $4)
+		RETURNING id, username, password_hash, role, active, created_at`,
+		username, hash, role, now).Scan(&u.ID, &u.Username, &u.PasswordHash, &u.Role, &u.Active, &u.CreatedAt)
+	if err != nil {
+		var pg *pgconn.PgError
+		if errors.As(err, &pg) && pg.Code == "23505" {
+			return User{}, ErrUsernameTaken
+		}
+		return User{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return User{}, err
+	}
+	return u, nil
+}
+
 // UpdateUser changes role, active flag and optionally the password.
 // The last active admin cannot be demoted or deactivated.
 func (s *Service) UpdateUser(ctx context.Context, actorID, id uuid.UUID, role *string, active *bool, password *string, now time.Time) (User, error) {

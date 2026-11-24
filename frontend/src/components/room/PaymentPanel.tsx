@@ -1,10 +1,14 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
+import { Crown, X } from 'lucide-react'
 import { GtaButton } from '../ui/GtaButton'
 import { request } from '../../lib/api'
-import type { AuthUser, Payment, PaymentPlan } from '../../lib/types'
+import { focusRing } from '../../lib/cn'
+import { formatDollars, formatWait } from '../../lib/format'
+import type { AuthUser, Payment, PaymentMethod, PaymentPlan, QueueEstimate } from '../../lib/types'
 
 interface PaymentState {
   recipient: string
+  methods?: PaymentMethod[]
   plans: PaymentPlan[]
   payment: Payment | null
 }
@@ -19,21 +23,32 @@ function encodeProof(file: File): Promise<string> {
 }
 
 export function PaymentPanel({
-  user, publicPlans, initialMinutes, onChoose,
+  user, open, publicPlans, initialMinutes, quote, onChoose, onClose, onUsePass,
 }: {
   user: AuthUser | null
+  open: boolean
   publicPlans: PaymentPlan[]
   initialMinutes: number | null
+  quote: QueueEstimate | null
   onChoose: (minutes: number) => void
+  onClose: () => void
+  onUsePass?: (minutes: number) => Promise<void>
 }) {
+  const dialogRef = useRef<HTMLDialogElement>(null)
   const token = user?.token
   const [state, setState] = useState<PaymentState | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const [selection, setSelection] = useState<{ minutes: number; recipient: string } | null>(null)
+  const [selection, setSelection] = useState<(PaymentPlan & { method: string }) | null>(null)
+
+  useLayoutEffect(() => {
+    const dialog = dialogRef.current
+    if (open && dialog && !dialog.open) dialog.showModal()
+    if (!open && dialog?.open) dialog.close()
+  }, [open])
 
   useEffect(() => {
-    if (busy || !token) return
+    if (!open || busy || !token) return
     let controller: AbortController | undefined
     async function refresh() {
       controller?.abort()
@@ -55,13 +70,15 @@ export function PaymentPanel({
       window.clearInterval(interval)
       controller?.abort()
     }
-  }, [busy, token])
+  }, [busy, open, token])
 
-  const recipient = state?.recipient
+  const methods = state?.methods ?? []
+  const firstMethod = methods[0]?.id
+  const initialPrice = state?.plans.find((plan) => plan.minutes === initialMinutes)?.dollars
   useEffect(() => {
-    if (!recipient || initialMinutes === null) return
-    setSelection((current) => current ?? { minutes: initialMinutes, recipient })
-  }, [recipient, initialMinutes])
+    if (!firstMethod || initialMinutes === null || initialPrice === undefined) return
+    setSelection((current) => current ?? { minutes: initialMinutes, dollars: initialPrice, method: firstMethod })
+  }, [firstMethod, initialMinutes, initialPrice])
 
   async function run(action: () => Promise<void>) {
     setBusy(true)
@@ -78,47 +95,77 @@ export function PaymentPanel({
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     const file = new FormData(event.currentTarget).get('proof')
-    if (!selection) return
+    if (!selected || !selectedMethod) return
     void run(async () => {
       if (!(file instanceof File) || !file.size || file.size > 2 * 1024 * 1024) {
         throw new Error('Adjunta un comprobante PNG o JPG de hasta 2 MB.')
       }
       const proof = await encodeProof(file)
       setState(await request<PaymentState>('payments', {
-        token, body: { ...selection, proof }, signal: AbortSignal.timeout(25_000),
+        token, body: { ...selected, method: selectedMethod.id, proof }, signal: AbortSignal.timeout(25_000),
       }))
     })
   }
 
   const payment = state?.payment
   const canBuy = payment == null || payment.status === 'used' || payment.status === 'rejected'
-  const selected = selection?.recipient === recipient
-    ? state?.plans.find((plan) => plan.minutes === selection?.minutes)
-    : undefined
+  const selectedMethod = methods.find((method) => method.id === selection?.method)
+  const selected = state?.plans.find((plan) => (
+    plan.minutes === selection?.minutes && plan.dollars === selection.dollars
+  ))
 
   return (
-    <section id="pagos" className="panel-card min-w-0 scroll-mt-6 border-sun/25 p-4 sm:p-6" aria-labelledby="payments-heading">
-      <h2 id="payments-heading" className="font-display text-3xl font-black uppercase leading-none text-cream">
-        Reserva tu turno con Yappy
-      </h2>
+    <dialog
+      ref={dialogRef}
+      onClose={onClose}
+      className="panel-card fixed inset-0 m-auto max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-lg overflow-y-auto border-sun/40 p-5 text-cream backdrop:bg-ink/85 sm:p-6"
+      aria-labelledby="payments-heading"
+    >
+      <header className="flex items-start justify-between gap-4 border-b border-sun/20 pb-4">
+        <h2 id="payments-heading" className="flex items-center gap-2.5 font-display text-3xl font-black uppercase leading-none text-sun">
+          <Crown className="size-6 shrink-0" aria-hidden="true" />
+          Pase prioritario
+        </h2>
+        <button
+          type="button"
+          aria-label="Cerrar pase prioritario"
+          className={`grid size-9 shrink-0 place-items-center border border-cream/20 text-cream/75 hover:text-cream ${focusRing}`}
+          onClick={onClose}
+        >
+          <X className="size-5" aria-hidden="true" />
+        </button>
+      </header>
 
       {error && <p className="mt-3 text-sm text-coral" role="alert">{error}</p>}
 
-      <ol className="mt-4 grid gap-2 text-sm text-cream/75 sm:grid-cols-3">
-          <li>1. Elige un paquete</li>
-          <li>2. Paga en Yappy y sube el comprobante</li>
-          <li>3. Espera la aprobación para entrar a la cola</li>
-      </ol>
+      <p className="mt-4 text-sm leading-relaxed text-cream/75">
+        Puedes jugar por la fila gratis. Con un pase aprobado entras a la fila prioritaria y juegas los minutos elegidos.
+        Si no alcanzas a tomar tu turno, conservas el pase.
+      </p>
+
+      {payment?.status !== 'playing' && (
+        <div className="mt-4 border border-sun/35 bg-sun/5 px-4 py-3">
+          {quote ? (
+            <>
+              <p className="text-sm font-bold text-sun">Puesto estimado #{quote.position} en la fila prioritaria</p>
+              <p className="mt-1 text-sm text-cream/80">Espera en la fila · {formatWait(quote.waitSec)}</p>
+              <p className="mt-1 text-xs text-cream/65">Estimación al usar el pase. La revisión del pago toma tiempo adicional.</p>
+            </>
+          ) : (
+            <p className="text-sm text-cream/75">La espera se mostrará cuando la fila esté disponible.</p>
+          )}
+        </div>
+      )}
 
       {!user ? (
         <div className="mt-4">
           {publicPlans.length > 0 ? (
             <>
-              <p className="mb-3 text-sm text-cream/75">Elige un paquete. Te pediremos una cuenta para guardar tu comprobante y asignarte el turno.</p>
-              <div className="grid gap-3 sm:grid-cols-3">
+              <p className="mb-3 text-sm text-cream/75">Elige cuánto tiempo quieres jugar. Inicia sesión para enviar el comprobante.</p>
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
                 {publicPlans.map(({ minutes, dollars }) => (
                   <GtaButton key={minutes} variant="ghost" onClick={() => onChoose(minutes)}>
-                    ${dollars} / {minutes} min
+                    {formatDollars(dollars)} / {minutes} min
                   </GtaButton>
                 ))}
               </div>
@@ -136,9 +183,21 @@ export function PaymentPanel({
               Comprobante recibido. Tu turno de {payment.minutes} min se habilita al aprobarse el pago.
             </p>
           )}
-          {payment && ['approved', 'playing'].includes(payment.status) && (
+          {payment?.status === 'approved' && (
+            <div className="mt-3 grid gap-3">
+              <p className="text-sm text-turquoise" role="status">
+                Tu pase de {payment.minutes} min está disponible.
+              </p>
+              {onUsePass && (
+                <GtaButton size="sm" iconLeft={<Crown />} loading={busy} onClick={() => void run(() => onUsePass(payment.minutes))}>
+                  Usar pase prioritario
+                </GtaButton>
+              )}
+            </div>
+          )}
+          {payment?.status === 'playing' && (
             <p className="mt-3 text-sm text-turquoise" role="status">
-              Pago aprobado. Tu paquete de {payment.minutes} min está habilitado.
+              Tu pase de {payment.minutes} min está aplicado a tu turno.
             </p>
           )}
           {payment?.status === 'used' && (
@@ -155,8 +214,8 @@ export function PaymentPanel({
           )}
           {canBuy && (
             <form className="mt-4 grid max-w-2xl gap-4" onSubmit={submit}>
-              <fieldset className="grid grid-cols-3 gap-2">
-                <legend className="mb-2 text-sm text-cream/70">Paquetes de juego</legend>
+              <fieldset className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                <legend className="mb-2 text-sm text-cream/70">Elige tu pase en USD</legend>
                 {state.plans.map((plan) => (
                   <label key={plan.minutes} className="cursor-pointer">
                     <input
@@ -164,41 +223,56 @@ export function PaymentPanel({
                       type="radio"
                       name="plan"
                       checked={plan.minutes === selected?.minutes}
-                      onChange={() => setSelection({ minutes: plan.minutes, recipient: state.recipient })}
+                      onChange={() => setSelection({ ...plan, method: selectedMethod?.id ?? firstMethod ?? '' })}
                     />
                     <span className="block border border-cream/20 px-1 py-2 text-center text-xs text-cream peer-checked:border-sun peer-checked:bg-sun/10 peer-focus-visible:outline peer-focus-visible:outline-turquoise">
-                      <strong className="block font-display text-2xl text-sun">${plan.dollars}</strong>
+                      <strong className="block font-display text-2xl text-sun">{formatDollars(plan.dollars)}</strong>
                       {plan.minutes} min
                     </span>
                   </label>
                 ))}
               </fieldset>
-              {selection?.recipient && state.recipient && selection.recipient !== state.recipient && (
-                <p className="text-sm text-sun" role="status">
-                  El destino de Yappy cambió. Si ya enviaste el pago, avisa al administrador antes de enviar otro.
-                </p>
-              )}
-              {!state.recipient ? (
-                <p className="text-sm text-cream/70">El administrador aún debe configurar el destino de Yappy.</p>
-              ) : !selected ? (
-                <p className="text-sm text-cream/70">Selecciona un paquete para ver el monto y el destino del pago.</p>
+              {!methods.length ? (
+                <p className="text-sm text-cream/70">El administrador aún debe activar Yappy o una cuenta bancaria.</p>
+              ) : selection && !selected ? (
+                <p className="text-sm text-sun" role="status">El paquete cambió. Elige de nuevo o contacta al administrador si ya pagaste.</p>
+              ) : !selected || !selectedMethod ? (
+                <p className="text-sm text-cream/70">Selecciona un paquete y un método para ver a dónde pagar.</p>
               ) : (
                 <>
+                  <fieldset className="grid gap-2">
+                    <legend className="mb-2 text-sm text-cream/70">Método de pago</legend>
+                    {methods.map((method) => (
+                      <label key={method.id} className="cursor-pointer">
+                        <input
+                          className="peer sr-only"
+                          type="radio"
+                          name="method"
+                          checked={method.id === selectedMethod.id}
+                          onChange={() => setSelection({ ...selected, method: method.id })}
+                        />
+                        <span className="block border border-cream/20 px-3 py-2 text-sm normal-case tracking-normal text-cream peer-checked:border-sun peer-checked:bg-sun/10">
+                          <strong className="uppercase tracking-wide">{method.label}</strong>
+                          <span className="mt-1 block break-words text-cream/75">{method.detail}</span>
+                        </span>
+                      </label>
+                    ))}
+                  </fieldset>
                   <p className="text-sm leading-relaxed text-cream/75">
-                    En la app de Yappy, envía <strong className="text-sun">${selected.dollars}</strong> por Yappy a{' '}
-                    <strong className="break-words text-cream">{state.recipient}</strong> y sube el comprobante.
+                    Envía <strong className="text-sun">{formatDollars(selected.dollars)}</strong> por {selectedMethod.label} a{' '}
+                    <strong className="break-words text-cream">{selectedMethod.detail}</strong> y sube el comprobante.
                   </p>
                   <label className="panel-field">
-                    Comprobante de Yappy (PNG o JPG, máximo 2 MB)
+                    Comprobante (PNG o JPG, máximo 2 MB)
                     <input className="w-full min-w-0" type="file" name="proof" accept="image/png,image/jpeg" required />
                   </label>
-                  <GtaButton type="submit" size="sm" loading={busy}>Enviar comprobante</GtaButton>
+                  <GtaButton type="submit" size="sm" loading={busy}>Enviar comprobante · {formatDollars(selected.dollars)}</GtaButton>
                 </>
               )}
             </form>
           )}
         </>
       )}
-    </section>
+    </dialog>
   )
 }

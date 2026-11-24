@@ -4,12 +4,16 @@ package httpapi
 
 import (
 	"context"
+	"encoding/base64"
+	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
 	"net"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -21,6 +25,7 @@ import (
 	"github.com/calebjaph/playgta6web/backend/internal/devices"
 	"github.com/calebjaph/playgta6web/backend/internal/events"
 	"github.com/calebjaph/playgta6web/backend/internal/media"
+	"github.com/calebjaph/playgta6web/backend/internal/payments"
 	"github.com/calebjaph/playgta6web/backend/internal/remoteplay"
 	"github.com/calebjaph/playgta6web/backend/internal/turnengine"
 	"github.com/calebjaph/playgta6web/backend/internal/turns"
@@ -40,18 +45,20 @@ const userKey ctxKey = 1
 
 // App is the wired server.
 type App struct {
-	Cfg     config.Config
-	Log     *slog.Logger
-	Pool    *pgxpool.Pool
-	Clock   clock.Clock
-	Auth    *auth.Service
-	Devices *devices.Service
-	Turns   *turns.Service
-	Media   *media.Manager
-	Events  *events.Hub
-	Driver  remoteplay.Driver
-	quality string
-	limit   *limiter
+	Cfg        config.Config
+	Log        *slog.Logger
+	Pool       *pgxpool.Pool
+	Clock      clock.Clock
+	Auth       *auth.Service
+	Devices    *devices.Service
+	Turns      *turns.Service
+	Payments   *payments.Service
+	Media      *media.Manager
+	Events     *events.Hub
+	Driver     remoteplay.Driver
+	settingsMu sync.RWMutex
+	quality    string
+	limit      *limiter
 }
 
 // New builds the object graph. The driver is mock unless the chiaki tag is linked.
@@ -93,9 +100,10 @@ func NewWithArgon(cfg config.Config, log *slog.Logger, pool *pgxpool.Pool, clk c
 		return nil, err
 	}
 	tr.SetCloser(func(ctx context.Context, id uuid.UUID, reason string) { mgr.End(ctx, id, reason) })
+	pay := payments.New(pool)
 	return &App{
 		Cfg: cfg, Log: log, Pool: pool, Clock: clk, Auth: authz, Devices: dev,
-		Turns: tr, Media: mgr, Events: hub, Driver: driver, quality: "720p", limit: newLimiter(clk),
+		Turns: tr, Payments: pay, Media: mgr, Events: hub, Driver: driver, quality: "720p", limit: newLimiter(clk),
 	}, nil
 }
 
@@ -124,6 +132,8 @@ func (a *App) Handler() http.Handler {
 		r.Post("/auth/logout", a.logout)
 		r.Post("/auth/register", a.register)
 		r.Post("/auth/invitations/redeem", a.redeem)
+		r.Get("/lobby", a.lobby)
+		r.Get("/payments/catalog", a.paymentCatalog)
 		r.Group(func(r chi.Router) {
 			r.Use(a.requireAuth)
 			r.Get("/me", a.me)
@@ -139,6 +149,8 @@ func (a *App) Handler() http.Handler {
 			r.Post("/turns/{id}/claim", a.claim)
 			r.Post("/turns/{id}/extend", a.extend)
 			r.Get("/sessions/{id}/stats", a.stats)
+			r.Get("/payments", a.myPayment)
+			r.Post("/payments", a.submitPayment)
 			r.Route("/admin", func(r chi.Router) {
 				r.Use(a.requireAdmin)
 				r.Get("/users", a.listUsers)
@@ -152,6 +164,11 @@ func (a *App) Handler() http.Handler {
 				r.Delete("/queue", a.clearQueue)
 				r.Get("/settings", a.getSettings)
 				r.Patch("/settings", a.patchSettings)
+				r.Get("/payments", a.paymentHistory)
+				r.Post("/payments/methods", a.savePaymentMethods)
+				r.Post("/payments/yappy", a.saveYappy)
+				r.Post("/payments/{id}/review", a.reviewPayment)
+				r.Get("/payments/{id}/proof", a.paymentProof)
 			})
 		})
 		// The first user is created before any credential exists.
@@ -186,6 +203,209 @@ func (a *App) MetricsHandler() http.Handler {
 		}
 		promhttp.Handler().ServeHTTP(w, r)
 	})
+}
+
+func (a *App) lobby(w http.ResponseWriter, r *http.Request) {
+	snap, err := a.Turns.Queue(r.Context(), uuid.Nil)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	list, err := a.Devices.List(r.Context())
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	var users int
+	if err := a.Pool.QueryRow(r.Context(), `SELECT count(*) FROM users`).Scan(&users); err != nil {
+		writeErr(w, err)
+		return
+	}
+	body := queueJSON(snap)
+	body["registrationEnabled"] = a.Cfg.RegistrationEnabled
+	body["bootstrap"] = users == 0
+	devs := make([]map[string]any, 0, len(list))
+	for _, d := range list {
+		devs = append(devs, deviceJSON(d))
+	}
+	body["devices"] = devs
+	writeJSON(w, http.StatusOK, body)
+}
+
+func (a *App) paymentView(ctx context.Context) (map[string]any, error) {
+	accounts, err := a.Payments.Load(ctx)
+	if err != nil {
+		return nil, err
+	}
+	catalog, err := payments.LoadCatalog(ctx, a.Pool)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{
+		"recipient": accounts.Yappy.Alias,
+		"methods":   accounts.Public(),
+		"accounts":  accounts,
+		"plans":     catalog.Plans(),
+	}, nil
+}
+
+func (a *App) paymentCatalog(w http.ResponseWriter, r *http.Request) {
+	body, err := a.paymentView(r.Context())
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	delete(body, "accounts")
+	writeJSON(w, http.StatusOK, body)
+}
+
+func (a *App) myPayment(w http.ResponseWriter, r *http.Request) {
+	body, err := a.paymentView(r.Context())
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	delete(body, "accounts")
+	mine, err := a.Payments.Mine(r.Context(), currentUser(r).ID)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	body["payment"] = paymentJSON(mine)
+	writeJSON(w, http.StatusOK, body)
+}
+
+func (a *App) submitPayment(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Minutes int      `json:"minutes"`
+		Dollars *float64 `json:"dollars"`
+		Method  string   `json:"method"`
+		Proof   string   `json:"proof"`
+	}
+	if err := decode(w, r, &body, 4<<20); err != nil {
+		writeAPI(w, http.StatusBadRequest, "PROOF_INVALID")
+		return
+	}
+	if err := a.Payments.Submit(r.Context(), currentUser(r).ID, body.Minutes, body.Dollars, body.Method, body.Proof, a.Clock.Now()); err != nil {
+		writeErr(w, err)
+		return
+	}
+	a.myPayment(w, r)
+}
+
+func (a *App) paymentHistory(w http.ResponseWriter, r *http.Request) {
+	page := 1
+	if raw := r.URL.Query().Get("page"); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil {
+			page = n
+		}
+	}
+	h, err := a.Payments.History(r.Context(), r.URL.Query().Get("status"), r.URL.Query().Get("player"), page)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	items := make([]any, 0, len(h.Items))
+	for i := range h.Items {
+		items = append(items, paymentJSON(&h.Items[i]))
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"recipient": h.Recipient,
+		"accounts":  h.Accounts,
+		"methods":   h.Accounts.Public(),
+		"counts":    h.Counts,
+		"total":     h.Total,
+		"page":      h.Page,
+		"pages":     h.Pages,
+		"history":   items,
+	})
+}
+
+func (a *App) savePaymentMethods(w http.ResponseWriter, r *http.Request) {
+	var body payments.Accounts
+	if err := decode(w, r, &body, 1<<14); err != nil {
+		writeAPI(w, http.StatusBadRequest, "INVALID")
+		return
+	}
+	if err := a.Payments.Save(r.Context(), body); err != nil {
+		writeErr(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (a *App) saveYappy(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Recipient string `json:"recipient"`
+	}
+	if err := decode(w, r, &body, 1<<12); err != nil {
+		writeAPI(w, http.StatusBadRequest, "INVALID")
+		return
+	}
+	if err := a.Payments.SetRecipient(r.Context(), body.Recipient); err != nil {
+		writeErr(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (a *App) reviewPayment(w http.ResponseWriter, r *http.Request) {
+	id, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		writeAPI(w, http.StatusBadRequest, "INVALID")
+		return
+	}
+	var body struct {
+		Approve bool   `json:"approve"`
+		Reason  string `json:"reason"`
+	}
+	if err := decode(w, r, &body, 1<<12); err != nil {
+		writeAPI(w, http.StatusBadRequest, "INVALID")
+		return
+	}
+	if err := a.Payments.Review(r.Context(), id, currentUser(r).ID, body.Approve, body.Reason, a.Clock.Now()); err != nil {
+		writeErr(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (a *App) paymentProof(w http.ResponseWriter, r *http.Request) {
+	id, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		writeAPI(w, http.StatusBadRequest, "INVALID")
+		return
+	}
+	raw, mime, err := a.Payments.Proof(r.Context(), id)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	w.Header().Set("Content-Type", mime)
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(raw)
+}
+
+func paymentJSON(p *payments.Payment) any {
+	if p == nil {
+		return nil
+	}
+	m := map[string]any{
+		"id": p.ID, "playerId": p.Username, "username": p.Username,
+		"minutes": p.Minutes, "dollars": p.Dollars, "method": p.Method, "recipient": p.Recipient,
+		"status": p.Status, "createdAt": p.CreatedAt.UnixMilli(), "hasProof": p.HasProof,
+	}
+	if p.Reason != "" {
+		m["reason"] = p.Reason
+	}
+	if p.ReviewedBy != "" {
+		m["reviewedBy"] = p.ReviewedBy
+	}
+	if p.ReviewedAt != nil {
+		m["reviewedAt"] = p.ReviewedAt.UnixMilli()
+	}
+	return m
 }
 
 func (a *App) healthz(w http.ResponseWriter, _ *http.Request) {
@@ -281,7 +501,7 @@ func (a *App) register(w http.ResponseWriter, r *http.Request) {
 		writeAPI(w, http.StatusBadRequest, "INVALID")
 		return
 	}
-	u, err := a.Auth.CreateUser(r.Context(), nil, body.Username, body.Password, auth.RolePlayer, a.Clock.Now())
+	u, err := a.Auth.Register(r.Context(), body.Username, body.Password, a.Clock.Now())
 	if err != nil {
 		writeErr(w, err)
 		return
@@ -331,6 +551,9 @@ func (a *App) listDevices(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
+	if list == nil {
+		list = []devices.Device{}
+	}
 	out := make([]map[string]any, 0, len(list))
 	for _, d := range list {
 		out = append(out, deviceJSON(d))
@@ -343,6 +566,9 @@ func (a *App) discover(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeErr(w, err)
 		return
+	}
+	if hosts == nil {
+		hosts = []remoteplay.Host{}
 	}
 	writeJSON(w, http.StatusOK, hosts)
 }
@@ -363,7 +589,12 @@ func (a *App) registerDevice(w http.ResponseWriter, r *http.Request) {
 		writeAPI(w, http.StatusBadRequest, "INVALID")
 		return
 	}
-	d, err := a.Devices.Register(r.Context(), body.Host, body.Pin, body.PSNAccountID, body.ConsolePin)
+	account, err := normalizeAccountID(body.PSNAccountID)
+	if err != nil {
+		writeAPI(w, http.StatusBadRequest, "INVALID")
+		return
+	}
+	d, err := a.Devices.Register(r.Context(), strings.TrimSpace(body.Host), strings.TrimSpace(body.Pin), account, body.ConsolePin)
 	if err != nil {
 		writeErr(w, err)
 		return
@@ -402,12 +633,22 @@ func (a *App) deleteDevice(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *App) queue(w http.ResponseWriter, r *http.Request) {
-	snap, err := a.Turns.Queue(r.Context(), currentUser(r).ID)
+	u := currentUser(r)
+	snap, err := a.Turns.Queue(r.Context(), u.ID)
 	if err != nil {
 		writeErr(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, queueJSON(snap))
+	body := queueJSON(snap)
+	if u.Role == auth.RolePlayer {
+		minutes, err := payments.ApprovedMinutes(r.Context(), a.Pool, u.ID)
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		body["approvedMinutes"] = minutes
+	}
+	writeJSON(w, http.StatusOK, body)
 }
 
 func (a *App) enqueue(w http.ResponseWriter, r *http.Request) {
@@ -419,12 +660,13 @@ func (a *App) enqueue(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		DeviceID    uuid.UUID `json:"deviceId"`
 		DurationMin int       `json:"durationMin"`
+		Queue       string    `json:"queue"`
 	}
 	if err := decode(w, r, &body, 1<<12); err != nil {
 		writeAPI(w, http.StatusBadRequest, "INVALID")
 		return
 	}
-	t, err := a.Turns.Enqueue(r.Context(), u.ID, u.Username, u.Role, body.DeviceID, body.DurationMin)
+	t, err := a.Turns.Enqueue(r.Context(), u.ID, u.Username, u.Role, body.DeviceID, body.DurationMin, body.Queue)
 	if err != nil {
 		writeErr(w, err)
 		return
@@ -511,7 +753,10 @@ func (a *App) openSession(ctx context.Context, sessionID, turnID, userID uuid.UU
 			return err
 		}
 	}
-	_, err = a.Media.Open(ctx, sessionID, turnID, userID, host, creds, media.ProfileFor(a.quality))
+	a.settingsMu.RLock()
+	quality := a.quality
+	a.settingsMu.RUnlock()
+	_, err = a.Media.Open(ctx, sessionID, turnID, userID, host, creds, media.ProfileFor(quality))
 	return err
 }
 
@@ -717,24 +962,33 @@ func (a *App) clearQueue(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func (a *App) getSettings(w http.ResponseWriter, _ *http.Request) {
-	p := a.Turns.Params()
-	writeJSON(w, http.StatusOK, settingsJSON(p, a.quality))
+func (a *App) getSettings(w http.ResponseWriter, r *http.Request) {
+	a.settingsMu.RLock()
+	defer a.settingsMu.RUnlock()
+	catalog, err := payments.LoadCatalog(r.Context(), a.Pool)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, settingsJSON(a.Turns.Params(), a.quality, catalog))
 }
 
 func (a *App) patchSettings(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		MaxTurnsPerDay *int    `json:"maxTurnsPerDay"`
-		CooldownMin    *int    `json:"cooldownMin"`
-		MaxExtensions  *int    `json:"maxExtensions"`
-		IdleSleepMin   *int    `json:"idleSleepMin"`
-		MaxQuality     *string `json:"maxQuality"`
+		MaxTurnsPerDay *int              `json:"maxTurnsPerDay"`
+		CooldownMin    *int              `json:"cooldownMin"`
+		MaxExtensions  *int              `json:"maxExtensions"`
+		IdleSleepMin   *int              `json:"idleSleepMin"`
+		MaxQuality     *string           `json:"maxQuality"`
+		Plans          *payments.Catalog `json:"plans"`
 	}
 	if err := decode(w, r, &body, 1<<12); err != nil {
 		writeAPI(w, http.StatusBadRequest, "INVALID")
 		return
 	}
-	p := a.Turns.Params()
+	a.settingsMu.Lock()
+	defer a.settingsMu.Unlock()
+	p, quality := a.Turns.Params(), a.quality
 	if body.MaxTurnsPerDay != nil {
 		p.MaxTurnsPerDay = *body.MaxTurnsPerDay
 	}
@@ -750,14 +1004,27 @@ func (a *App) patchSettings(w http.ResponseWriter, r *http.Request) {
 	if body.MaxQuality != nil {
 		switch *body.MaxQuality {
 		case "360p", "540p", "720p", "1080p":
-			a.quality = *body.MaxQuality
+			quality = *body.MaxQuality
 		default:
 			writeAPI(w, http.StatusBadRequest, "INVALID")
 			return
 		}
 	}
+	var catalog payments.Catalog
+	var err error
+	if body.Plans != nil {
+		catalog = *body.Plans
+		err = a.Payments.SaveCatalog(r.Context(), catalog)
+	} else {
+		catalog, err = payments.LoadCatalog(r.Context(), a.Pool)
+	}
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	a.quality = quality
 	a.Turns.SetParams(p)
-	writeJSON(w, http.StatusOK, settingsJSON(p, a.quality))
+	writeJSON(w, http.StatusOK, settingsJSON(p, quality, catalog))
 }
 
 func (a *App) events(w http.ResponseWriter, r *http.Request) {
@@ -935,14 +1202,37 @@ func publicUser(u auth.User) map[string]any {
 	return map[string]any{"id": u.ID, "username": u.Username, "role": u.Role, "active": u.Active}
 }
 
+// normalizeAccountID accepts the 8-byte PSN id as standard base64, 16 hex
+// characters, or the unsigned decimal Chiaki shows for that same id.
+func normalizeAccountID(raw string) (string, error) {
+	raw = strings.TrimSpace(raw)
+	if b, err := base64.StdEncoding.DecodeString(raw); err == nil && len(b) == 8 {
+		return base64.StdEncoding.EncodeToString(b), nil
+	}
+	if b, err := base64.RawStdEncoding.DecodeString(raw); err == nil && len(b) == 8 {
+		return base64.StdEncoding.EncodeToString(b), nil
+	}
+	if len(raw) == 16 {
+		if b, err := hex.DecodeString(raw); err == nil {
+			return base64.StdEncoding.EncodeToString(b), nil
+		}
+	}
+	if n, err := strconv.ParseUint(raw, 10, 64); err == nil && raw != "" {
+		var b [8]byte
+		binary.LittleEndian.PutUint64(b[:], n)
+		return base64.StdEncoding.EncodeToString(b[:]), nil
+	}
+	return "", errors.New("account id")
+}
+
 func deviceJSON(d devices.Device) map[string]any {
 	return map[string]any{"id": d.ID, "name": d.Name, "host": d.Host, "status": d.Status}
 }
 
 func turnJSON(t turnengine.Turn) map[string]any {
 	m := map[string]any{
-		"id": t.ID, "userId": t.UserID, "username": t.Username, "deviceId": t.DeviceID,
-		"durationMin": t.DurationMin, "status": t.Status, "position": t.QueuePosition,
+		"id": t.ID, "userId": t.UserID, "username": t.Username, "role": t.Role, "deviceId": t.DeviceID,
+		"durationMin": t.DurationMin, "status": t.Status, "position": t.QueuePosition, "priority": t.Priority,
 		"queuedAt": events.Stamp(t.QueuedAt), "extensions": t.Extensions,
 	}
 	if t.ClaimDeadline != nil {
@@ -969,18 +1259,20 @@ func queueJSON(s turns.Snapshot) map[string]any {
 	}
 	return map[string]any{
 		"serverTime": events.Stamp(s.ServerTime), "locked": s.Locked,
-		"durationsMin": s.DurationsMin, "current": current, "queue": q, "mine": mine,
+		"durationsMin": s.DurationsMin, "plans": s.Catalog.Plans(), "current": current, "queue": q, "mine": mine,
+		"freeMinutes": turns.FreeMinutes, "freeEstimate": s.FreeEstimate, "priorityEstimate": s.PriorityEstimate,
 	}
 }
 
-func settingsJSON(p turnengine.Params, quality string) map[string]any {
+func settingsJSON(p turnengine.Params, quality string, catalog payments.Catalog) map[string]any {
 	return map[string]any{
 		"maxTurnsPerDay": p.MaxTurnsPerDay,
 		"cooldownMin":    int(p.Cooldown / time.Minute),
 		"maxExtensions":  p.MaxExtensions,
 		"idleSleepMin":   int(p.IdleSleep / time.Minute),
 		"maxQuality":     quality,
-		"durationsMin":   p.Durations,
+		"durationsMin":   catalog.Durations(p.Durations),
+		"plans":          catalog.Plans(),
 	}
 }
 
@@ -1048,7 +1340,8 @@ func statusFor(code string) int {
 		return http.StatusServiceUnavailable
 	case turnengine.CodeQueueLocked, turnengine.CodeAlreadyQueued, turnengine.CodeDailyLimit,
 		turnengine.CodeCooldown, turnengine.CodeNotYourTurn, turnengine.CodeClaimExpired,
-		turnengine.CodeNoExtensionAvailable, turnengine.CodeDeviceBusy:
+		turnengine.CodeNoExtensionAvailable, turnengine.CodeDeviceBusy,
+		"PAYMENT_REQUIRED", "PAYMENT_PENDING", "PAYMENT_OPEN", "PAYMENT_NOT_PENDING", "PROOF_REUSED", "YAPPY_CHANGED", "PAYMENT_CHANGED", "PAYMENT_PLAN_CHANGED":
 		return http.StatusConflict
 	default:
 		return http.StatusBadRequest

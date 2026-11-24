@@ -2,7 +2,21 @@
 
 Un proceso Go reparte una PS5 entre varias personas. Hay una sola sesión activa. El reloj lo lleva el servidor.
 
-## Arranque
+## Arranque con Docker
+
+Desde la raíz del repositorio:
+
+```sh
+docker compose up --build
+```
+
+Abre http://127.0.0.1:8088. Ese origen tiene que coincidir con `ORIGIN` (ya viene así). Nginx sirve el frontend y reenvía `/api` al backend. Postgres 16 queda solo en la red interna. El backend usa el driver simulado. Las claves del compose son de desarrollo.
+
+Para parar: `docker compose down`. Los datos de Postgres siguen en el volumen `pgdata`.
+
+La variante con macvlan, para estar en la misma subred que la PS5, está en `backend/docker-compose.lan.yml`. Hay que cambiar la IP, el padre de la red y los secretos.
+
+## Arranque a mano
 
 Hacen falta Postgres 16, `JWT_SECRET` (32 caracteres o más, sin palabras de ejemplo) y `DEVICE_KEY` (32 bytes en base64). `ORIGIN` es el origen exacto del navegador.
 
@@ -14,9 +28,7 @@ export ORIGIN='http://127.0.0.1:8080'
 go run ./cmd/server
 ```
 
-El binario por defecto usa el driver simulado y lo dice en el log. La imagen de Docker hace lo mismo. El tag `chiaki` enlaza libchiaki solo para el despertar (`chiaki_discovery_wakeup`); el puente de sesión (vídeo, audio, registro) está descrito en `docs/DECISIONS.md` y todavía no abre un stream real.
-
-Compose de ejemplo: `docker-compose.yml`. Cambia la IP macvlan, el padre de la red y los secretos en `./secrets/`. El puerto 9090 de métricas no se publica. `/metrics` rechaza la IP de `WEBRTC_PUBLIC_IP`.
+El binario por defecto usa el driver simulado y lo dice en el log. La imagen de Docker enlaza libchiaki (`-tags chiaki`): descubre, registra, abre la sesión y duerme la consola. Tiene que correr en la misma red que la PS5. `/metrics` rechaza la IP de `WEBRTC_PUBLIC_IP`.
 
 ## Emparejar
 

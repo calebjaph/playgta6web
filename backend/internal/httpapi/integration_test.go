@@ -164,6 +164,170 @@ func TestLoginQueueClaimEventsKick(t *testing.T) {
 	}
 }
 
+func TestEditablePaymentCatalog(t *testing.T) {
+	app, srv := testApp(t)
+	const settings = "/api/v1/admin/settings"
+	const paymentPath = "/api/v1/payments"
+	postJSON(t, srv, "", "/api/v1/admin/users", map[string]any{
+		"username": "ada", "password": "password-ok-1", "role": "admin",
+	}, http.StatusCreated)
+	admin := login(t, srv, "ada", "password-ok-1")
+	player := func(name string) string {
+		postJSON(t, srv, admin, "/api/v1/admin/users", map[string]any{
+			"username": name, "password": "password-ok-2", "role": "player",
+		}, http.StatusCreated)
+		return login(t, srv, name, "password-ok-2")
+	}
+	first, second := player("bea"), player("cam")
+	postJSON(t, srv, admin, "/api/v1/admin/payments/yappy", map[string]any{"recipient": "sala"}, http.StatusNoContent)
+
+	receipt := func(minutes int, price float64, proof int) map[string]any {
+		return map[string]any{
+			"minutes": minutes, "dollars": price, "method": "yappy",
+			"proof": base64.StdEncoding.EncodeToString(append([]byte("\x89PNG\r\n\x1a\n"), byte(proof))),
+		}
+	}
+	old := postJSON(t, srv, first, paymentPath, receipt(15, 5, 1), http.StatusOK)["payment"].(map[string]any)
+
+	update := map[string]any{"plans": []map[string]any{
+		{"minutes": 60, "dollars": 22.95}, {"minutes": 20, "dollars": 12.50},
+	}}
+	requestJSON(t, srv, first, http.MethodPatch, settings, update, http.StatusForbidden)
+	duplicate := map[string]any{"plans": []map[string]any{
+		{"minutes": 20, "dollars": 12.50}, {"minutes": 20, "dollars": 13},
+	}}
+	requestJSON(t, srv, admin, http.MethodPatch, settings, duplicate, http.StatusBadRequest)
+	requestJSON(t, srv, admin, http.MethodPatch, settings, update, http.StatusOK)
+
+	restarted, err := NewWithArgon(app.Cfg, nil, pool, app.Clock, app.Driver, auth.FastParams())
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv = httptest.NewServer(restarted.Handler())
+	t.Cleanup(srv.Close)
+
+	for _, path := range []string{settings, "/api/v1/lobby", "/api/v1/payments/catalog"} {
+		body := requestJSON(t, srv, admin, http.MethodGet, path, nil, http.StatusOK)
+		plans, _ := json.Marshal(body["plans"])
+		if string(plans) != `[{"dollars":12.5,"minutes":20},{"dollars":22.95,"minutes":60}]` {
+			t.Fatalf("%s plans: %s", path, plans)
+		}
+	}
+	stale := postJSON(t, srv, second, paymentPath, receipt(60, 25, 2), http.StatusConflict)
+	if stale["code"] != "PAYMENT_PLAN_CHANGED" {
+		t.Fatalf("stale price %#v", stale)
+	}
+	fresh := postJSON(t, srv, second, paymentPath, receipt(60, 22.95, 2), http.StatusOK)["payment"].(map[string]any)
+	if fresh["dollars"] != 22.95 || fresh["minutes"] != float64(60) {
+		t.Fatalf("new payment %#v", fresh)
+	}
+	postJSON(t, srv, admin, "/api/v1/admin/payments/"+old["id"].(string)+"/review",
+		map[string]any{"approve": true}, http.StatusNoContent)
+	body := requestJSON(t, srv, first, http.MethodGet, "/api/v1/queue", nil, http.StatusOK)
+	if body["approvedMinutes"] != float64(15) {
+		t.Fatalf("old approved duration %#v", body)
+	}
+	dev := postJSON(t, srv, admin, "/api/v1/devices/register", map[string]any{
+		"host": "10.0.0.8", "pin": "12345678", "psnAccountId": "AQIDBAUGBwg=",
+	}, http.StatusCreated)
+	const queue = "/api/v1/queue"
+	postJSON(t, srv, second, queue, map[string]any{"deviceId": dev["id"], "durationMin": 60}, http.StatusConflict)
+	turn := postJSON(t, srv, first, queue, map[string]any{"deviceId": dev["id"], "durationMin": 15}, http.StatusCreated)
+	if turn["durationMin"] != float64(15) || turn["status"] != "ready" {
+		t.Fatalf("old turn %#v", turn)
+	}
+	current := requestJSON(t, srv, first, http.MethodGet, paymentPath, nil, http.StatusOK)["payment"].(map[string]any)
+	if current["dollars"] != float64(5) || current["status"] != "playing" {
+		t.Fatalf("old payment %#v", current)
+	}
+	postJSON(t, srv, admin, queue, map[string]any{"deviceId": dev["id"], "durationMin": 60}, http.StatusCreated)
+}
+
+func TestFreeQueueAndPriorityPasses(t *testing.T) {
+	app, srv := testApp(t)
+	postJSON(t, srv, "", "/api/v1/admin/users", map[string]any{
+		"username": "ada", "password": "password-ok-1", "role": "admin",
+	}, http.StatusCreated)
+	admin := login(t, srv, "ada", "password-ok-1")
+	player := func(name string) string {
+		postJSON(t, srv, admin, "/api/v1/admin/users", map[string]any{
+			"username": name, "password": "password-ok-2", "role": "player",
+		}, http.StatusCreated)
+		return login(t, srv, name, "password-ok-2")
+	}
+	first, free, upgrade, priority := player("bea"), player("cam"), player("dan"), player("eva")
+	postJSON(t, srv, admin, "/api/v1/admin/payments/yappy", map[string]any{"recipient": "sala"}, http.StatusNoContent)
+	dev := postJSON(t, srv, admin, "/api/v1/devices/register", map[string]any{
+		"host": "10.0.0.8", "pin": "12345678", "psnAccountId": "AQIDBAUGBwg=",
+	}, http.StatusCreated)
+	const queue = "/api/v1/queue"
+	join := func(token, kind string, minutes, status int) map[string]any {
+		return postJSON(t, srv, token, queue, map[string]any{
+			"deviceId": dev["id"], "durationMin": minutes, "queue": kind,
+		}, status)
+	}
+	claim := join(first, "free", 10, http.StatusCreated)
+	second := join(free, "free", 10, http.StatusCreated)
+	waiting := join(upgrade, "free", 10, http.StatusCreated)
+	join(priority, "free", 25, http.StatusBadRequest)
+	join(priority, "priority", 25, http.StatusConflict)
+	join(priority, "", 25, http.StatusConflict)
+
+	lobby := func() map[string]any {
+		return requestJSON(t, srv, "", http.MethodGet, "/api/v1/lobby", nil, http.StatusOK)
+	}
+	public := lobby()
+	estimate := public["priorityEstimate"].(map[string]any)
+	freeEstimate := public["freeEstimate"].(map[string]any)
+	if estimate["position"] != float64(1) || estimate["waitSec"] != float64(600) ||
+		freeEstimate["position"] != float64(3) || freeEstimate["waitSec"] != float64(1800) {
+		t.Fatalf("estimates: priority %v, free %v", estimate, freeEstimate)
+	}
+	buyPass := func(token string, minutes, price int, proof byte) {
+		result := postJSON(t, srv, token, "/api/v1/payments", map[string]any{
+			"minutes": minutes, "dollars": price, "method": "yappy",
+			"proof": base64.StdEncoding.EncodeToString(append([]byte("\x89PNG\r\n\x1a\n"), proof)),
+		}, http.StatusOK)
+		payment := result["payment"].(map[string]any)
+		postJSON(t, srv, admin, "/api/v1/admin/payments/"+payment["id"].(string)+"/review",
+			map[string]any{"approve": true}, http.StatusNoContent)
+	}
+	buyPass(priority, 25, 8, 1)
+	paid := join(priority, "priority", 25, http.StatusCreated)
+	buyPass(upgrade, 35, 10, 2)
+	upgraded := join(upgrade, "priority", 35, http.StatusCreated)
+	if upgraded["id"] != waiting["id"] || upgraded["durationMin"] != float64(35) || upgraded["priority"] != true {
+		t.Fatalf("upgrade: %v", upgraded)
+	}
+	public = lobby()
+	order := public["queue"].([]any)
+	if public["current"].(map[string]any)["id"] != claim["id"] || len(order) != 3 ||
+		order[0].(map[string]any)["id"] != paid["id"] ||
+		order[1].(map[string]any)["id"] != upgraded["id"] ||
+		order[2].(map[string]any)["id"] != second["id"] {
+		t.Fatalf("queue order: %+v", public)
+	}
+	estimate = public["priorityEstimate"].(map[string]any)
+	if estimate["position"] != float64(3) || estimate["waitSec"] != float64(4200) {
+		t.Fatalf("priority estimate: %v", estimate)
+	}
+	deviceID := uuid.MustParse(dev["id"].(string))
+	for range 2 {
+		app.Clock.(*clock.Manual).Advance(61 * time.Second)
+		if err := app.Turns.Tick(context.Background(), deviceID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	payment := requestJSON(t, srv, priority, http.MethodGet, "/api/v1/payments", nil, http.StatusOK)["payment"].(map[string]any)
+	if payment["status"] != "approved" {
+		t.Fatalf("expired pass: %v", payment)
+	}
+	reused := join(priority, "priority", 25, http.StatusCreated)
+	if reused["status"] != "queued" || reused["position"] != float64(1) {
+		t.Fatalf("reused pass: %v", reused)
+	}
+}
+
 func TestOpenAPIRoutes(t *testing.T) {
 	app, _ := testApp(t)
 	spec, err := os.ReadFile("../../api/openapi.yaml")
@@ -225,17 +389,24 @@ func login(t *testing.T, srv *httptest.Server, user, pass string) string {
 
 func postJSON(t *testing.T, srv *httptest.Server, token, path string, payload any, status int) map[string]any {
 	t.Helper()
-	res := doJSON(t, srv, token, http.MethodPost, path, payload)
+	return requestJSON(t, srv, token, http.MethodPost, path, payload, status)
+}
+
+func requestJSON(t *testing.T, srv *httptest.Server, token, method, path string, payload any, status int) map[string]any {
+	t.Helper()
+	res := doJSON(t, srv, token, method, path, payload)
 	defer res.Body.Close()
-	b, _ := io.ReadAll(res.Body)
-	if res.StatusCode != status {
-		t.Fatalf("%s %s: %d %s", http.MethodPost, path, res.StatusCode, b)
+	b, err := io.ReadAll(res.Body)
+	if err != nil || res.StatusCode != status {
+		t.Fatalf("%s %s: %d %s (%v)", method, path, res.StatusCode, b, err)
 	}
 	if len(b) == 0 {
 		return nil
 	}
 	var out map[string]any
-	_ = json.Unmarshal(b, &out)
+	if err := json.Unmarshal(b, &out); err != nil {
+		t.Fatal(err)
+	}
 	return out
 }
 

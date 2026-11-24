@@ -9,11 +9,11 @@ import (
 
 // Host is a console found on the LAN.
 type Host struct {
-	Name    string
-	Addr    string
-	Status  string // off, standby, on
-	PS5     bool
-	Version string
+	Name    string `json:"name"`
+	Addr    string `json:"addr"`
+	Status  string `json:"status"` // off, standby, on
+	PS5     bool   `json:"ps5"`
+	Version string `json:"version,omitempty"`
 }
 
 // Credentials are the secrets chiaki_regist_start returns. They are encrypted

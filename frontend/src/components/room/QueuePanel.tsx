@@ -1,6 +1,6 @@
 import { Crown, Hourglass, ListOrdered } from 'lucide-react'
 import { cn } from '../../lib/cn'
-import { formatMinutes } from '../../lib/format'
+import { formatWait } from '../../lib/format'
 import type { Friend, TurnState } from '../../lib/types'
 
 interface QueuePanelProps {
@@ -13,7 +13,8 @@ export function QueuePanel({ state, userId, remainingMs }: QueuePanelProps) {
   const position = new Map(state.queue.map((id, index) => [id, index]))
   const friends = new Map<string, Friend>(state.friends.map((friend) => [friend.id, friend]))
   const queueMs = state.queueMs ?? []
-  const currentMs = state.phase === 'idle' ? queueMs[0] ?? 0 : remainingMs
+  const firstWaiting = state.currentTurnId ? 1 : 0
+  const currentMs = state.phase === 'running' ? remainingMs : firstWaiting ? queueMs[0] ?? 0 : 0
 
   return (
     <section className="panel-card p-5" aria-labelledby="queue-heading">
@@ -35,8 +36,6 @@ export function QueuePanel({ state, userId, remainingMs }: QueuePanelProps) {
       {state.queue.length === 0 ? (
         <p className="mt-4 border-2 border-dashed border-cream/20 px-4 py-5 text-center text-sm text-cream/60">
           Sin jugadores en cola.
-          <br />
-          <span className="text-xs text-cream/65">El ADMIN inicia el primer turno.</span>
         </p>
       ) : (
         <ol className="mt-4 space-y-2">
@@ -44,9 +43,7 @@ export function QueuePanel({ state, userId, remainingMs }: QueuePanelProps) {
             const friend = friends.get(id)
             const active = index === 0 && state.phase === 'running'
             const paused = index === 0 && state.phase === 'paused'
-            const waitMinutes = index === 0
-              ? 0
-              : Math.ceil((currentMs + queueMs.slice(1, index).reduce((sum, duration) => sum + duration, 0)) / 60_000)
+            const waitSec = (currentMs + queueMs.slice(firstWaiting, index).reduce((sum, duration) => sum + duration, 0)) / 1000
 
             return (
               <li
@@ -73,6 +70,11 @@ export function QueuePanel({ state, userId, remainingMs }: QueuePanelProps) {
                   <p className="flex flex-wrap items-center gap-2 text-sm font-semibold leading-tight">
                     <span className="truncate">{friend?.username ?? 'Jugador'}</span>
                     {id === userId && <span className="text-[0.62rem] uppercase tracking-widest text-turquoise">Tú</span>}
+                    {friend?.priority && (
+                      <span className="inline-flex items-center gap-1 font-sans text-[0.58rem] font-bold uppercase tracking-wider text-sun">
+                        <Crown className="size-3" aria-hidden="true" /> Prioridad
+                      </span>
+                    )}
                     {friend?.role === 'ADMIN' && (
                       <span className="inline-flex items-center gap-1 border border-sun/40 px-1 py-0.5 font-sans text-[0.5rem] font-bold uppercase tracking-wider text-sun">
                         <Crown className="size-2.5" aria-hidden="true" /> Admin
@@ -84,9 +86,9 @@ export function QueuePanel({ state, userId, remainingMs }: QueuePanelProps) {
                       ? 'En juego ahora'
                       : paused
                         ? 'Turno pausado'
-                        : index === 0 && state.phase === 'idle'
-                          ? 'Primero en cola · espera al ADMIN'
-                          : `Espera ~${formatMinutes(waitMinutes)}`}
+                        : index < firstWaiting
+                          ? 'Preparando el turno'
+                          : state.locked ? 'En espera · fila cerrada' : `Espera estimada · ${formatWait(waitSec)}`}
                   </p>
                 </div>
                 {active ? (

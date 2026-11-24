@@ -7,8 +7,22 @@ export function formatClock(ms: number): string {
 }
 
 /** Texto breve para las estimaciones de espera de la cola. */
+const dollars = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', minimumFractionDigits: 0 })
+
+export function formatDollars(amount: number): string {
+  return dollars.format(amount)
+}
+
 export function formatMinutes(minutes: number): string {
   if (minutes <= 0) return 'ahora'
   if (minutes === 1) return '1 min'
   return `${minutes} min`
+}
+
+export function formatWait(seconds: number): string {
+  const minutes = Math.ceil(seconds / 60)
+  const hours = Math.floor(minutes / 60)
+  if (hours === 0) return formatMinutes(minutes)
+  const rest = minutes % 60
+  return rest ? `${hours} h ${rest} min` : `${hours} h`
 }

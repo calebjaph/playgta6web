@@ -1,11 +1,9 @@
 import { useState } from 'react'
-import { Pause, Play, ShieldCheck, SkipForward } from 'lucide-react'
+import { Lock, ShieldCheck, SkipForward, UserX } from 'lucide-react'
 import { GtaButton } from '../ui/GtaButton'
 import { request } from '../../lib/api'
 import { formatClock } from '../../lib/format'
 import type { TurnState } from '../../lib/types'
-
-type AdminAction = 'start' | 'pause' | 'skip'
 
 const errorMessage = (error: unknown) =>
   error instanceof Error ? error.message : 'No se pudo completar la acción.'
@@ -24,19 +22,13 @@ export function AdminPanel({
   const [busy, setBusy] = useState(false)
   const [result, setResult] = useState('')
 
-  async function update(action: AdminAction) {
+  async function run(path: string, body: object, ok: string) {
     setBusy(true)
     setResult('')
     try {
-      await request('turn', { token, body: { action } })
+      await request(path, { token, body })
       onChanged?.()
-      if (action === 'start') {
-        setResult(state.phase === 'paused' ? 'Turno reanudado.' : 'Turno iniciado.')
-      } else if (action === 'pause') {
-        setResult('Turno pausado. El mando está neutralizado.')
-      } else {
-        setResult('Turno saltado. La cola ha rotado.')
-      }
+      setResult(ok)
     } catch (cause) {
       setResult(errorMessage(cause))
     } finally {
@@ -80,30 +72,29 @@ export function AdminPanel({
       <div className="mt-4 grid gap-2">
         <GtaButton
           size="md"
-          disabled={busy || state.phase === 'running' || state.queue.length === 0}
-          onClick={() => void update('start')}
-          iconLeft={<Play />}
+          disabled={busy || !state.currentTurnId || state.phase !== 'running'}
+          onClick={() => void run(`admin/turns/${state.currentTurnId}/kick`, {}, 'Jugador expulsado.')}
+          iconLeft={<UserX />}
         >
-          {state.phase === 'paused' ? 'Reanudar turno' : 'Iniciar turno'}
+          Expulsar al que juega
         </GtaButton>
         <GtaButton
           size="md"
           variant="ghost"
-          disabled={busy || state.phase !== 'running'}
-          onClick={() => void update('pause')}
-          iconLeft={<Pause />}
-        >
-          Pausar turno
-        </GtaButton>
-        <GtaButton
-          size="md"
-          variant="ghost"
-          disabled={busy || state.phase === 'idle' || state.queue.length < 2}
-          onClick={() => void update('skip')}
+          disabled={busy || !state.nextTurnId}
+          onClick={() => void run(`admin/turns/${state.nextTurnId}/skip`, {}, 'Turno de la cola saltado.')}
           iconLeft={<SkipForward />}
-          aria-label="Saltar al siguiente jugador"
         >
-          Saltar al siguiente
+          Saltar el siguiente en cola
+        </GtaButton>
+        <GtaButton
+          size="md"
+          variant="ghost"
+          disabled={busy}
+          onClick={() => void run('admin/queue/lock', { locked: !state.locked }, state.locked ? 'Cola abierta.' : 'Cola bloqueada.')}
+          iconLeft={<Lock />}
+        >
+          {state.locked ? 'Abrir cola' : 'Bloquear cola'}
         </GtaButton>
       </div>
 

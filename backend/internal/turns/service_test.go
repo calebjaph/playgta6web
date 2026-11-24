@@ -119,7 +119,7 @@ func TestParallelEnqueueOneLiveTurnEach(t *testing.T) {
 		go func(id uuid.UUID, name string) {
 			defer wg.Done()
 			<-start
-			_, err := svc.Enqueue(ctx, id, name, "player", dev, 10)
+			_, err := svc.Enqueue(ctx, id, name, "player", dev, 10, "")
 			errs <- err
 		}(u.id, u.name)
 	}

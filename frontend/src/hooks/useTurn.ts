@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { ApiError, request } from '../lib/api'
+import { toTurnState, type LobbyPayload } from '../lib/room'
 import type { TurnState } from '../lib/types'
 
 const POLL_MS = 1_000
@@ -31,11 +32,21 @@ export function useTurn(token: string | undefined, onUnauthorized: () => void) {
       pending = true
       const at = performance.now()
       try {
-        const state = await request<TurnState>(publicView ? 'public/state' : 'state', {
-          token,
-          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(3_000)]),
-        })
+        const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(3_000)])
+        const lobby = await request<LobbyPayload>('lobby', { signal })
+        let payload = lobby
+        if (!publicView && token) {
+          const queue = await request<LobbyPayload>('queue', { token, signal })
+          payload = {
+            ...lobby,
+            ...queue,
+            registrationEnabled: lobby.registrationEnabled,
+            bootstrap: lobby.bootstrap,
+            devices: lobby.devices,
+          }
+        }
         if (controller.signal.aborted) return
+        const state = toTurnState(payload)
         setSample({ state, at })
         setNow(performance.now())
         setConnected(true)

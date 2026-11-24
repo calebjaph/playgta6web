@@ -6,13 +6,17 @@ import type { AuthUser } from '../../lib/types'
 export function SiteHeader({
   user,
   registrationOpen,
+  bootstrap,
   onAccess,
   onLogout,
+  onPriority,
 }: {
   user: AuthUser | null
   registrationOpen: boolean
+  bootstrap: boolean
   onAccess: (mode: AccessMode) => void
   onLogout: () => void
+  onPriority: () => void
 }) {
   return (
     <header className="flex min-h-[88px] flex-wrap items-center justify-between gap-4 border-b border-cream/15 py-4">
@@ -33,10 +37,14 @@ export function SiteHeader({
       <nav className="hidden items-center gap-8 font-sans text-[10px] font-bold uppercase tracking-[0.16em] text-cream/70 lg:flex" aria-label="Navegación principal">
         <a href="#sala" className="transition-colors hover:text-sun">Sala</a>
         <a href="#cola" className="transition-colors hover:text-sun">Cola</a>
+        <a href="#mapa" className="transition-colors hover:text-sun">Mapa</a>
         <a href="#como-funciona" className="transition-colors hover:text-sun">Cómo funciona</a>
-        <a href={user?.role === 'ADMIN' ? '/admin/pagos' : '#pagos'} className="text-turquoise transition-colors hover:text-cream">
-          {user?.role === 'ADMIN' ? 'Administrar pagos' : 'Pagos'}
-        </a>
+        {(!user || user.role === 'PLAYER') && (
+          <button type="button" className="uppercase transition-colors hover:text-sun" onClick={onPriority}>Pase prioritario</button>
+        )}
+        {user?.role === 'ADMIN' && (
+          <a href="/admin" className="text-turquoise transition-colors hover:text-cream">Admin</a>
+        )}
       </nav>
 
       {user ? (
@@ -77,9 +85,9 @@ export function SiteHeader({
             <LogIn className="size-3.5" aria-hidden="true" />
             Entrar
           </button>
-          {registrationOpen && (
+          {(registrationOpen || bootstrap) && (
             <GtaButton size="sm" onClick={() => onAccess('register')} iconLeft={<UserPlus />}>
-              Crear cuenta
+              {registrationOpen ? 'Crear cuenta' : 'Crear admin'}
             </GtaButton>
           )}
         </div>

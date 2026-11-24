@@ -50,7 +50,7 @@ WebSocket en `GET /api/v1/events?ticket=`, no SSE. Mismo ticket de un solo uso. 
 
 ## Driver
 
-`//go:build chiaki` contra `//go:build !chiaki`. El binario por defecto es el mock y lo registra en el log. El tag llama a `chiaki_lib_init` y a `chiaki_discovery_wakeup`. Discover, Register, Open y Rest de ese tag devuelven error explícito: el puente de callbacks (vídeo, Opus, registro, `goto_bed`) no está compilado aquí porque no hay libchiaki ni Docker en esta máquina. Los ficheros citados arriba son el contrato de ese puente.
+`//go:build chiaki` contra `//go:build !chiaki`. `go test` y el binario sin el tag siguen en el mock. La imagen de Docker compila chiaki-ng `43728af2` y el servidor con `-tags chiaki`. Discover hace SRCH por broadcast en los puertos 9302 y 987. Register llama a `chiaki_regist_start` con `CHIAKI_TARGET_PS5_1`, PIN y los 8 bytes de cuenta. Open hace `chiaki_session_init` / `start`, entrega Annex-B en el callback de vídeo y Opus en `ChiakiAudioSink`, y el mando entra por `chiaki_session_set_controller_state`. Rest espera `CHIAKI_EVENT_CONNECTED` y llama a `chiaki_session_goto_bed`. El servidor tiene que estar en la LAN de la PS5; Docker Desktop en el Mac no lo está.
 
 ## OpenAPI
 

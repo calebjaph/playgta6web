@@ -14,6 +14,7 @@ import (
 	"github.com/calebjaph/playgta6web/backend/internal/clock"
 	"github.com/calebjaph/playgta6web/backend/internal/devices"
 	"github.com/calebjaph/playgta6web/backend/internal/events"
+	"github.com/calebjaph/playgta6web/backend/internal/payments"
 	"github.com/calebjaph/playgta6web/backend/internal/remoteplay"
 	"github.com/calebjaph/playgta6web/backend/internal/turnengine"
 	"github.com/google/uuid"
@@ -22,18 +23,32 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
+const (
+	FreeMinutes   = 10
+	QueueFree     = "free"
+	QueuePriority = "priority"
+)
+
+type QueueEstimate struct {
+	Position int `json:"position"`
+	WaitSec  int `json:"waitSec"`
+}
+
 // Snapshot is the body of GET /queue.
 type Snapshot struct {
-	ServerTime   time.Time
-	Locked       bool
-	DurationsMin []int
-	Current      *turnengine.Turn
-	Queue        []turnengine.Turn
-	Mine         *turnengine.Turn
-	Position     int
-	Ahead        int
-	Wait         int
-	Remaining    int
+	ServerTime       time.Time
+	Locked           bool
+	DurationsMin     []int
+	Catalog          payments.Catalog
+	Current          *turnengine.Turn
+	Queue            []turnengine.Turn
+	Mine             *turnengine.Turn
+	Position         int
+	Ahead            int
+	Wait             int
+	Remaining        int
+	FreeEstimate     *QueueEstimate
+	PriorityEstimate *QueueEstimate
 }
 
 // Service is the queue for every registered console.
@@ -122,8 +137,14 @@ func (s *Service) Tick(ctx context.Context, deviceID uuid.UUID) error {
 	})
 }
 
-func (s *Service) Enqueue(ctx context.Context, userID uuid.UUID, username, role string, deviceID uuid.UUID, duration int) (turnengine.Turn, error) {
+func (s *Service) Enqueue(ctx context.Context, userID uuid.UUID, username, role string, deviceID uuid.UUID, duration int, queue string) (turnengine.Turn, error) {
 	var out turnengine.Turn
+	if role == "viewer" {
+		return out, turnengine.NewError(turnengine.CodeRoleForbidden)
+	}
+	if queue != "" && queue != QueueFree && queue != QueuePriority {
+		return out, turnengine.NewError("INVALID")
+	}
 	err := s.withDevice(ctx, deviceID, func(tx pgx.Tx, st *turnengine.State) ([]turnengine.Effect, error) {
 		var status string
 		if err := tx.QueryRow(ctx, `SELECT status FROM devices WHERE id = $1`, deviceID).Scan(&status); err != nil {
@@ -132,15 +153,51 @@ func (s *Service) Enqueue(ctx context.Context, userID uuid.UUID, username, role 
 		if status == "off" {
 			return nil, turnengine.NewError(turnengine.CodeDeviceOffline)
 		}
+		var paid bool
+		if role == "player" && queue != QueueFree {
+			minutes, err := payments.ApprovedMinutes(ctx, tx, userID)
+			if err != nil {
+				return nil, err
+			}
+			paid = minutes > 0 && minutes == duration
+		}
+		switch {
+		case !paid && (queue == QueuePriority || (role == "player" && queue == "" && duration != FreeMinutes)):
+			return nil, turnengine.NewError("PAYMENT_REQUIRED")
+		case paid:
+			st.Params.Durations = []int{duration}
+			st.Params.MaxDurationByRole = nil
+		case queue == QueueFree || role == "player":
+			st.Params.Durations = []int{FreeMinutes}
+		default:
+			catalog, err := payments.LoadCatalog(ctx, tx)
+			if err != nil {
+				return nil, err
+			}
+			if catalog != nil {
+				st.Params.Durations = catalog.Durations(st.Params.Durations)
+				st.Params.MaxDurationByRole = nil
+			}
+		}
 		q, err := s.quota(ctx, tx, userID)
 		if err != nil {
 			return nil, err
 		}
-		t, ev, err := st.Enqueue(s.clock.Now(), userID, username, role, deviceID, duration, q)
-		if t != nil {
-			out = *t
+		enqueue := st.Enqueue
+		if paid {
+			enqueue = st.EnqueuePriority
 		}
-		return ev, err
+		t, ev, err := enqueue(s.clock.Now(), userID, username, role, deviceID, duration, q)
+		if err != nil {
+			return ev, err
+		}
+		if paid {
+			if err := payments.Consume(ctx, tx, userID, duration, t.ID); err != nil {
+				return nil, err
+			}
+		}
+		out = *t
+		return ev, nil
 	})
 	return out, err
 }
@@ -262,8 +319,7 @@ func (s *Service) SetLocked(ctx context.Context, deviceID uuid.UUID, locked bool
 func (s *Service) Queue(ctx context.Context, userID uuid.UUID) (Snapshot, error) {
 	id, err := s.onlyDevice(ctx)
 	if errors.Is(err, pgx.ErrNoRows) {
-		p := s.Params()
-		return Snapshot{ServerTime: s.clock.Now(), DurationsMin: p.Durations}, nil
+		return s.queue(ctx, s.pool, userID, uuid.Nil)
 	}
 	if err != nil {
 		return Snapshot{}, err
@@ -298,6 +354,9 @@ func (s *Service) withDevice(ctx context.Context, deviceID uuid.UUID, fn func(pg
 		return err
 	}
 	effects, opErr := fn(tx, st)
+	if opErr != nil && len(effects) == 0 {
+		return opErr
+	}
 	if err := s.save(ctx, tx, deviceID, st, effects); err != nil {
 		return err
 	}
@@ -408,7 +467,7 @@ func (s *Service) load(ctx context.Context, q querier, deviceID uuid.UUID) (*tur
 		SELECT t.id, t.user_id, t.device_id, u.username, u.role, t.duration_min, t.status,
 		       t.queued_at, t.queue_position, t.ready_at, t.claim_deadline, t.connect_deadline,
 		       t.started_at, t.ends_at, t.ended_at, t.end_reason, t.extensions, t.disconnected_at,
-		       t.warned, t.session_id
+		       t.warned, t.session_id, t.priority
 		FROM turns t JOIN users u ON u.id = t.user_id
 		WHERE t.device_id = $1 AND t.status IN ('queued','ready','connecting','active')`, deviceID)
 	if err != nil {
@@ -436,6 +495,14 @@ func (s *Service) save(ctx context.Context, tx pgx.Tx, deviceID uuid.UUID, st *t
 		ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`, body); err != nil {
 		return err
 	}
+	// Release the previous occupant before writing a turn promoted in this transaction.
+	for i := range st.Turns {
+		if turnengine.IsOccupant(st.Turns[i].Status) {
+			last := len(st.Turns) - 1
+			st.Turns[i], st.Turns[last] = st.Turns[last], st.Turns[i]
+			break
+		}
+	}
 	for _, t := range st.Turns {
 		warned := make([]int32, len(t.Warned))
 		for i, w := range t.Warned {
@@ -449,10 +516,11 @@ func (s *Service) save(ctx context.Context, tx pgx.Tx, deviceID uuid.UUID, st *t
 			INSERT INTO turns (
 				id, user_id, device_id, duration_min, status, queued_at, queue_position,
 				ready_at, claim_deadline, connect_deadline, started_at, ends_at, ended_at,
-				end_reason, extensions, disconnected_at, warned, session_id)
-			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)
+				end_reason, extensions, disconnected_at, warned, session_id, priority)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)
 			ON CONFLICT (id) DO UPDATE SET
 				status = EXCLUDED.status, queue_position = EXCLUDED.queue_position,
+				duration_min = EXCLUDED.duration_min, priority = EXCLUDED.priority,
 				ready_at = EXCLUDED.ready_at, claim_deadline = EXCLUDED.claim_deadline,
 				connect_deadline = EXCLUDED.connect_deadline, started_at = EXCLUDED.started_at,
 				ends_at = EXCLUDED.ends_at, ended_at = EXCLUDED.ended_at, end_reason = EXCLUDED.end_reason,
@@ -460,7 +528,7 @@ func (s *Service) save(ctx context.Context, tx pgx.Tx, deviceID uuid.UUID, st *t
 				warned = EXCLUDED.warned, session_id = EXCLUDED.session_id`,
 			t.ID, t.UserID, t.DeviceID, t.DurationMin, t.Status, t.QueuedAt, t.QueuePosition,
 			t.ReadyAt, t.ClaimDeadline, t.ConnectDeadline, t.StartedAt, t.EndsAt, t.EndedAt,
-			reason, t.Extensions, t.DisconnectedAt, warned, t.SessionID)
+			reason, t.Extensions, t.DisconnectedAt, warned, t.SessionID, t.Priority)
 		if err != nil {
 			var pg *pgconn.PgError
 			if errors.As(err, &pg) && pg.Code == "23505" {
@@ -488,6 +556,11 @@ func (s *Service) save(ctx context.Context, tx pgx.Tx, deviceID uuid.UUID, st *t
 		}
 	}
 	for _, e := range effects {
+		if e.Kind == "turn.ended" {
+			if err := payments.Settle(ctx, tx, e.TurnID, e.Reason); err != nil {
+				return err
+			}
+		}
 		if len(e.Kind) < 5 || e.Kind[:5] != "turn." {
 			if e.Kind == "session.close" {
 				if _, err := tx.Exec(ctx, `UPDATE sessions SET state = 'ended', ended_at = $2, end_reason = $3 WHERE id = $1`, e.SessionID, e.At, e.Reason); err != nil {
@@ -505,21 +578,31 @@ func (s *Service) save(ctx context.Context, tx pgx.Tx, deviceID uuid.UUID, st *t
 }
 
 func (s *Service) queue(ctx context.Context, q querier, userID, deviceID uuid.UUID) (Snapshot, error) {
+	catalog, err := payments.LoadCatalog(ctx, q)
+	if err != nil {
+		return Snapshot{}, err
+	}
+	if deviceID == uuid.Nil {
+		return Snapshot{
+			ServerTime: s.clock.Now(), DurationsMin: catalog.Durations(s.Params().Durations), Catalog: catalog,
+		}, nil
+	}
 	st, err := s.load(ctx, q, deviceID)
 	if err != nil {
 		return Snapshot{}, err
 	}
 	now := s.clock.Now()
-	snap := Snapshot{ServerTime: now, Locked: st.Locked, DurationsMin: append([]int(nil), st.Params.Durations...)}
+	snap := Snapshot{
+		ServerTime: now, Locked: st.Locked, DurationsMin: catalog.Durations(st.Params.Durations), Catalog: catalog,
+	}
 	if occ := occupant(st); occ != nil {
 		cp := *occ
 		snap.Current = &cp
 	}
+	for _, t := range st.Queued() {
+		snap.Queue = append(snap.Queue, *t)
+	}
 	for _, t := range st.Turns {
-		if t.Status == turnengine.StatusQueued {
-			cp := t
-			snap.Queue = append(snap.Queue, cp)
-		}
 		if t.UserID == userID && turnengine.IsLive(t.Status) {
 			cp := t
 			snap.Mine = &cp
@@ -527,6 +610,22 @@ func (s *Service) queue(ctx context.Context, q querier, userID, deviceID uuid.UU
 	}
 	pos, ahead, wait, rem := st.Ahead(userID, now)
 	snap.Position, snap.Ahead, snap.Wait, snap.Remaining = pos, ahead, wait, rem
+	if !st.Locked {
+		free := QueueEstimate{Position: 1, WaitSec: rem}
+		priority := free
+		for _, t := range snap.Queue {
+			if t.UserID == userID {
+				continue
+			}
+			free.Position++
+			free.WaitSec += t.DurationMin * 60
+			if t.Priority {
+				priority.Position++
+				priority.WaitSec += t.DurationMin * 60
+			}
+		}
+		snap.FreeEstimate, snap.PriorityEstimate = &free, &priority
+	}
 	return snap, nil
 }
 
@@ -608,7 +707,7 @@ func scanTurn(row rowScanner) (turnengine.Turn, error) {
 		&t.ID, &t.UserID, &t.DeviceID, &t.Username, &t.Role, &t.DurationMin, &t.Status,
 		&t.QueuedAt, &t.QueuePosition, &t.ReadyAt, &t.ClaimDeadline, &t.ConnectDeadline,
 		&t.StartedAt, &t.EndsAt, &t.EndedAt, &reason, &t.Extensions, &t.DisconnectedAt,
-		&warned, &t.SessionID,
+		&warned, &t.SessionID, &t.Priority,
 	)
 	if err != nil {
 		return t, err

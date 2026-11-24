@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { formatDollars } from '../../lib/format'
 import type { Payment, PaymentHistoryPage } from '../../lib/types'
 import { GtaButton } from '../ui/GtaButton'
 
@@ -52,15 +53,15 @@ export function PaymentHistory({
         <section id="payment-proof-viewer" tabIndex={-1} className="mt-4 border border-turquoise/30 bg-ink/50 p-4" aria-label="Comprobante seleccionado">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h3 className="break-words font-bold text-cream">{opened.playerId} · ${opened.dollars} / {opened.minutes} min</h3>
-              <p className="mt-1 break-all text-sm text-cream/70">Destino en Yappy · {opened.recipient}</p>
+              <h3 className="break-words font-bold text-cream">{opened.username || opened.playerId} · {formatDollars(opened.dollars)} / {opened.minutes} min</h3>
+              <p className="mt-1 break-all text-sm text-cream/70">{opened.method === 'bank' ? 'Transferencia' : 'Yappy'} · {opened.recipient}</p>
             </div>
             <GtaButton size="sm" variant="ghost" onClick={onClose}>Cerrar comprobante</GtaButton>
           </div>
           <img className="mx-auto mt-4 max-h-[65vh] w-full object-contain" src={receipt.url} alt="Comprobante enviado por el jugador" />
           {opened.status === 'pending' ? (
             <>
-              <p className="mt-4 text-sm text-cream/75">Coteja el destinatario, el monto y la referencia con el abono recibido en Yappy.</p>
+              <p className="mt-4 text-sm text-cream/75">Coteja el destinatario, el monto y la referencia con el abono recibido.</p>
               <label className="panel-field mt-3">
                 Motivo del rechazo (opcional)
                 <input maxLength={250} value={reason} onChange={(event) => setReason(event.target.value)} />
@@ -104,8 +105,8 @@ export function PaymentHistory({
           {history.map((item) => (
             <li key={item.id} className="grid gap-3 p-3 sm:grid-cols-[minmax(0,1fr)_auto_auto] sm:items-center">
               <div className="min-w-0">
-                <p className="break-words font-semibold text-cream">{item.playerId} · ${item.dollars} / {item.minutes} min</p>
-                <p className="mt-1 text-xs text-cream/65">{date.format(item.createdAt)}</p>
+                <p className="break-words font-semibold text-cream">{item.username || item.playerId} · {formatDollars(item.dollars)} / {item.minutes} min</p>
+                <p className="mt-1 text-xs text-cream/65">{item.method === 'bank' ? 'Transferencia' : 'Yappy'} · {date.format(item.createdAt)}</p>
               </div>
               <span className={item.status === 'pending' ? 'text-sm text-sun' : 'text-sm text-cream/75'}>{labels[item.status]}</span>
               {item.hasProof ? (

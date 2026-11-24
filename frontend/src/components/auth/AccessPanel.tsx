@@ -13,10 +13,12 @@ export function AccessPanel({
   mode,
   onModeChange,
   registrationOpen,
+  bootstrap,
 }: {
   mode: AccessMode
   onModeChange: (mode: AccessMode) => void
   registrationOpen: boolean
+  bootstrap: boolean
 }) {
   const { login, register } = useAuth()
   const [busy, setBusy] = useState(false)
@@ -27,8 +29,8 @@ export function AccessPanel({
   }, [mode])
 
   useEffect(() => {
-    if (!registrationOpen && mode === 'register') onModeChange('login')
-  }, [mode, onModeChange, registrationOpen])
+    if (!registrationOpen && !bootstrap && mode === 'register') onModeChange('login')
+  }, [mode, onModeChange, registrationOpen, bootstrap])
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -42,8 +44,12 @@ export function AccessPanel({
         setError('Las contraseñas no coinciden.')
         return
       }
-      if (password.length < 12) {
-        setError('La contraseña debe tener al menos 12 caracteres.')
+      if (password.length < 10) {
+        setError('La contraseña debe tener al menos 10 caracteres.')
+        return
+      }
+      if (username.length < 3) {
+        setError('El nombre necesita al menos 3 caracteres.')
         return
       }
     }
@@ -51,7 +57,7 @@ export function AccessPanel({
     setBusy(true)
     setError('')
     try {
-      if (mode === 'register') await register({ username, password })
+      if (mode === 'register') await register({ username, password, bootstrap: bootstrap && !registrationOpen })
       else await login({ username, password })
     } catch (cause) {
       setError(errorMessage(cause))
@@ -83,7 +89,7 @@ export function AccessPanel({
           <LogIn className="mr-1.5 inline size-3.5" aria-hidden="true" />
           Ya tengo cuenta
         </button>
-        {registrationOpen && (
+        {(registrationOpen || bootstrap) && (
           <button
             type="button"
             role="tab"
@@ -114,7 +120,7 @@ export function AccessPanel({
             autoComplete={mode === 'login' ? 'username' : 'nickname'}
             autoCapitalize="none"
             spellCheck={false}
-            minLength={2}
+            minLength={3}
             maxLength={32}
             required
             placeholder="Tu nombre en Vice City"
@@ -126,9 +132,9 @@ export function AccessPanel({
             name="password"
             type="password"
             autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
-            minLength={12}
+            minLength={10}
             required
-            placeholder="Mínimo 12 caracteres"
+            placeholder="Mínimo 10 caracteres"
           />
         </label>
         {mode === 'register' && (
@@ -138,7 +144,7 @@ export function AccessPanel({
               name="confirmation"
               type="password"
               autoComplete="new-password"
-              minLength={12}
+              minLength={10}
               required
               placeholder="Otra vez la misma clave"
             />

@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, type RefObject } from 'react'
 import {
   KEY_TO_BUTTON,
   MOVE_KEYS,
@@ -10,6 +10,7 @@ import type { InputButton, InputMessage } from '../lib/types'
 interface UseGameInputOptions {
   enabled: boolean
   onInput: (message: InputMessage) => boolean | void
+  practiceSurface?: RefObject<HTMLElement | null>
 }
 
 const clamp = (value: number) => Math.max(-1, Math.min(1, value))
@@ -27,7 +28,7 @@ function isEditableTarget(target: EventTarget | null): boolean {
  * - Al perder foco/visibilidad se sueltan todos los botones (evita stuck inputs).
  * - Los sticks se envían como valores normalizados: X derecha +1, Y abajo +1.
  */
-export function useGameInput({ enabled, onInput }: UseGameInputOptions) {
+export function useGameInput({ enabled, onInput, practiceSurface }: UseGameInputOptions) {
   const sendRef = useRef(onInput)
   sendRef.current = onInput
 
@@ -94,6 +95,18 @@ export function useGameInput({ enabled, onInput }: UseGameInputOptions) {
     let mouseDy = 0
     let rightWasMoving = false
 
+    function coversPractice(target: EventTarget | null) {
+      return target instanceof Node && Boolean(practiceSurface?.current?.contains(target))
+    }
+
+    function readsMouse(event: MouseEvent) {
+      return practiceSurface ? coversPractice(event.target) : Boolean(document.pointerLockElement)
+    }
+
+    function heldByKeyboard(button: InputButton) {
+      return Array.from(pressedKeys).some((code) => KEY_TO_BUTTON[code] === button)
+    }
+
     function stopMouseLoop() {
       if (rafId) {
         cancelAnimationFrame(rafId)
@@ -104,7 +117,7 @@ export function useGameInput({ enabled, onInput }: UseGameInputOptions) {
     function releaseMouse() {
       for (const code of Array.from(mouseButtons)) {
         const button = MOUSE_BUTTON_TO_CONTROL[code]
-        if (button) setButton(button, false, 'mouse')
+        if (button && !heldByKeyboard(button)) setButton(button, false, 'mouse')
       }
       mouseButtons.clear()
       mouseDx = 0
@@ -134,14 +147,14 @@ export function useGameInput({ enabled, onInput }: UseGameInputOptions) {
     }
 
     function onMouseMove(event: MouseEvent) {
-      if (!document.pointerLockElement) return
+      if (!readsMouse(event)) return
       mouseDx += event.movementX || 0
       mouseDy += event.movementY || 0
       if (!rafId) rafId = requestAnimationFrame(mouseFrame)
     }
 
     function onMouseDown(event: MouseEvent) {
-      if (!document.pointerLockElement) return
+      if (!readsMouse(event)) return
       const button = MOUSE_BUTTON_TO_CONTROL[event.button]
       if (!button) return
       event.preventDefault()
@@ -153,11 +166,11 @@ export function useGameInput({ enabled, onInput }: UseGameInputOptions) {
       if (!mouseButtons.has(event.button)) return
       const button = MOUSE_BUTTON_TO_CONTROL[event.button]
       mouseButtons.delete(event.button)
-      if (button) setButton(button, false, 'mouse')
+      if (button && !heldByKeyboard(button)) setButton(button, false, 'mouse')
     }
 
     function onContextMenu(event: MouseEvent) {
-      if (document.pointerLockElement) event.preventDefault()
+      if (readsMouse(event)) event.preventDefault()
     }
 
     function onPointerLockChange() {
@@ -167,6 +180,7 @@ export function useGameInput({ enabled, onInput }: UseGameInputOptions) {
     // ── Teclado ──────────────────────────────────────────────────────────
     function onKeyDown(event: KeyboardEvent) {
       if (isEditableTarget(event.target)) return
+      if (practiceSurface ? !coversPractice(event.target) : document.querySelector('dialog[open]')) return
       const button = KEY_TO_BUTTON[event.code]
       const isMovement = Object.values(MOVE_KEYS).some((keys) =>
         (keys as readonly string[]).includes(event.code),
@@ -192,6 +206,7 @@ export function useGameInput({ enabled, onInput }: UseGameInputOptions) {
 
     function onKeyUp(event: KeyboardEvent) {
       if (isEditableTarget(event.target)) return
+      if (practiceSurface && !coversPractice(event.target)) return
       const button = KEY_TO_BUTTON[event.code]
       const isMovement = Object.values(MOVE_KEYS).some((keys) =>
         (keys as readonly string[]).includes(event.code),
@@ -202,12 +217,8 @@ export function useGameInput({ enabled, onInput }: UseGameInputOptions) {
       pressedKeys.delete(event.code)
       if (isMovement) computeLeftStick()
 
-      if (button) {
-        const stillHeld = Array.from(pressedKeys).some(
-          (code) => KEY_TO_BUTTON[code] === button,
-        )
-        if (!stillHeld) setButton(button, false, 'keys')
-      }
+      const heldByMouse = Array.from(mouseButtons).some((code) => MOUSE_BUTTON_TO_CONTROL[code] === button)
+      if (button && !heldByKeyboard(button) && !heldByMouse) setButton(button, false, 'keys')
     }
 
     function onBlur() {
@@ -242,5 +253,5 @@ export function useGameInput({ enabled, onInput }: UseGameInputOptions) {
       window.removeEventListener('blur', onBlur)
       document.removeEventListener('visibilitychange', onVisibilityChange)
     }
-  }, [enabled])
+  }, [enabled, practiceSurface])
 }

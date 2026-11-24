@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	_ "time/tzdata"
 
 	"github.com/pion/webrtc/v4"
 )
@@ -87,7 +88,7 @@ func Load() (Config, error) {
 	if c.Origin == "" {
 		return Config{}, errors.New("ORIGIN is required")
 	}
-	c.RegistrationEnabled = envBool("REGISTRATION_ENABLED", false)
+	c.RegistrationEnabled = envBool("REGISTRATION_ENABLED", true)
 	c.CookieSecure = envBool("COOKIE_SECURE", false)
 	c.TrustProxy = envBool("TRUST_PROXY", false)
 	c.WebRTCPublicIP = os.Getenv("WEBRTC_PUBLIC_IP")
