@@ -1,0 +1,346 @@
+openapi: 3.1.0
+info:
+  title: PS5 turn server
+  version: 0.1.0
+  summary: Self-hosted Remote Play turn queue.
+  description: |
+    One PS5, one active session. Times in the event channel are absolute UTC
+    instants (RFC 3339) plus a secondsLeft hint.
+
+    Registration of a PS5 needs psnAccountId. libchiaki's ChiakiRegistInfo
+    requires an 8-byte PSN account id for a local PS5 (chiaki-ng
+    lib/include/chiaki/regist.h, gui/src/qmlbackend.cpp registerHost).
+    The account id is standard base64 of those 8 bytes. It is not the PIN.
+
+    Gamepad bits are ChiakiControllerButton (lib/include/chiaki/controller.h),
+    not the bit order from the original brief. The JSON field `buttons` is
+    that mask. Bits 16 and 17 are set by the server when l2 or r2 is non-zero.
+
+    Realtime events use a WebSocket, the same one-time ticket as signalling.
+servers:
+  - url: /
+paths:
+  /healthz:
+    get:
+      summary: Process is up
+      responses:
+        "200": { description: ok }
+  /readyz:
+    get:
+      summary: Database and Remote Play stack can be opened
+      responses:
+        "200": { description: ready }
+        "503": { description: NOT_READY }
+  /api/v1/auth/login:
+    post:
+      summary: Login
+      responses:
+        "200": { description: access token and refresh cookie }
+        "401": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+  /api/v1/auth/refresh:
+    post:
+      summary: Rotate the refresh cookie
+      responses:
+        "200": { description: new access token }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+  /api/v1/auth/logout:
+    post:
+      summary: Revoke the presented refresh token
+      responses:
+        "204": { description: cookie cleared }
+  /api/v1/auth/register:
+    post:
+      summary: Open registration, only when REGISTRATION_ENABLED
+      responses:
+        "201": { description: user }
+        "404": { $ref: "#/components/responses/Error" }
+  /api/v1/auth/invitations/redeem:
+    post:
+      summary: Create a user from a one-time invitation
+      responses:
+        "201": { description: user }
+  /api/v1/me:
+    get:
+      summary: Current user, role read from the database
+      responses:
+        "200": { description: user }
+  /api/v1/auth/ws-ticket:
+    post:
+      summary: One-time 30s ticket for the events socket
+      responses:
+        "200": { description: ticket }
+  /api/v1/devices:
+    get:
+      summary: Registered consoles
+      responses:
+        "200": { description: devices }
+  /api/v1/devices/discover:
+    post:
+      summary: Search the LAN and refresh known status
+      responses:
+        "200": { description: hosts }
+  /api/v1/devices/register:
+    post:
+      summary: Pair the PS5
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RegisterDevice"
+      responses:
+        "201": { description: device }
+  /api/v1/devices/{id}/wake:
+    post:
+      summary: Remote Play wake
+      parameters:
+        - $ref: "#/components/parameters/id"
+      responses:
+        "204": { description: sent }
+  /api/v1/devices/{id}:
+    delete:
+      summary: Forget a console
+      parameters:
+        - $ref: "#/components/parameters/id"
+      responses:
+        "204": { description: deleted }
+  /api/v1/queue:
+    get:
+      summary: Queue snapshot
+      responses:
+        "200":
+          description: serverTime, locked, durationsMin, current, queue, mine
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Queue"
+    post:
+      summary: Join the queue
+      responses:
+        "201": { description: turn }
+  /api/v1/queue/me:
+    delete:
+      summary: Leave the queue while queued or ready
+      responses:
+        "204": { description: cancelled }
+  /api/v1/turns/{id}/claim:
+    post:
+      summary: Claim a ready turn
+      parameters:
+        - $ref: "#/components/parameters/id"
+      responses:
+        "200":
+          description: sessionId, wsTicket, iceServers
+  /api/v1/turns/{id}/extend:
+    post:
+      summary: Player extension, +10 minutes, once, empty queue
+      parameters:
+        - $ref: "#/components/parameters/id"
+      responses:
+        "204": { description: extended }
+  /api/v1/sessions/{id}/stats:
+    get:
+      summary: RTP counters for the owner or an admin
+      parameters:
+        - $ref: "#/components/parameters/id"
+      responses:
+        "200": { description: stats }
+  /api/v1/sessions/{id}/signal:
+    get:
+      summary: Signalling WebSocket
+      parameters:
+        - $ref: "#/components/parameters/id"
+        - name: ticket
+          in: query
+          required: true
+          schema: { type: string }
+      responses:
+        "101": { description: websocket }
+  /api/v1/events:
+    get:
+      summary: Queue and turn WebSocket
+      parameters:
+        - name: ticket
+          in: query
+          required: true
+          schema: { type: string }
+      responses:
+        "101": { description: websocket }
+  /api/v1/admin/users:
+    get:
+      summary: List users
+      responses:
+        "200": { description: users }
+    post:
+      summary: Create a user. The first call, with an empty table, creates the admin.
+      responses:
+        "201": { description: user }
+  /api/v1/admin/users/{id}:
+    patch:
+      summary: Change role or active flag
+      parameters:
+        - $ref: "#/components/parameters/id"
+      responses:
+        "200": { description: user }
+  /api/v1/admin/invitations:
+    post:
+      summary: One-time invitation
+      responses:
+        "201": { description: code returned once }
+  /api/v1/admin/turns/{id}/skip:
+    post:
+      summary: Skip a queued or ready turn
+      parameters:
+        - $ref: "#/components/parameters/id"
+      responses:
+        "204": { description: skipped }
+  /api/v1/admin/turns/{id}/kick:
+    post:
+      summary: End the active turn
+      parameters:
+        - $ref: "#/components/parameters/id"
+      responses:
+        "204": { description: kicked }
+  /api/v1/admin/turns/{id}/extend:
+    post:
+      summary: Grant minutes
+      parameters:
+        - $ref: "#/components/parameters/id"
+      responses:
+        "204": { description: extended }
+  /api/v1/admin/queue/reorder:
+    post:
+      summary: Permutation of the queued ids
+      responses:
+        "204": { description: reordered }
+  /api/v1/admin/queue/lock:
+    post:
+      summary: Lock or unlock the queue
+      responses:
+        "204": { description: updated }
+  /api/v1/admin/queue:
+    delete:
+      summary: Cancel queued turns, leave the occupant
+      responses:
+        "204": { description: cleared }
+  /api/v1/admin/settings:
+    get:
+      summary: Limits and quality
+      responses:
+        "200": { description: settings }
+    patch:
+      summary: Update limits and quality for this process
+      responses:
+        "200": { description: settings }
+components:
+  parameters:
+    id:
+      name: id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+  responses:
+    Error:
+      description: Stable error code
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+  schemas:
+    Error:
+      type: object
+      additionalProperties: false
+      required: [code, message]
+      properties:
+        code:
+          type: string
+          enum:
+            - QUEUE_LOCKED
+            - ALREADY_QUEUED
+            - DURATION_NOT_ALLOWED
+            - DAILY_LIMIT
+            - COOLDOWN
+            - NOT_YOUR_TURN
+            - CLAIM_EXPIRED
+            - NO_EXTENSION_AVAILABLE
+            - DEVICE_BUSY
+            - DEVICE_OFFLINE
+            - RATE_LIMITED
+            - ROLE_FORBIDDEN
+            - LAST_ADMIN
+            - INVALID_CREDENTIALS
+            - REGISTRATION_DISABLED
+            - INVALID
+            - NOT_READY
+            - NOT_FOUND
+            - ORIGIN
+        message: { type: string }
+    RegisterDevice:
+      type: object
+      additionalProperties: false
+      required: [host, pin, psnAccountId]
+      properties:
+        host: { type: string }
+        pin: { type: string, pattern: "^[0-9]{8}$" }
+        psnAccountId:
+          type: string
+          description: Standard base64 of the 8-byte PSN account id.
+        consolePin: { type: integer }
+    Queue:
+      type: object
+      additionalProperties: false
+      required: [serverTime, locked, durationsMin, current, queue, mine]
+      properties:
+        serverTime: { type: string, format: date-time }
+        locked: { type: boolean }
+        durationsMin:
+          type: array
+          items: { type: integer }
+        current: {}
+        queue:
+          type: array
+          items: {}
+        mine: {}
+    Pad:
+      type: object
+      additionalProperties: false
+      description: |
+        DataChannel "input", unordered, maxRetransmits 0.
+        buttons is ChiakiControllerButton:
+        0 cross, 1 circle, 2 square, 3 triangle,
+        4 d-pad left, 5 d-pad right, 6 d-pad up, 7 d-pad down,
+        8 L1, 9 R1, 10 L3, 11 R3, 12 options, 13 create,
+        14 touchpad, 15 PS. The server sets bit 16 when l2 > 0 and bit 17 when r2 > 0.
+      required: [t, seq, buttons, lx, ly, rx, ry, l2, r2]
+      properties:
+        t: { const: pad }
+        seq: { type: integer, minimum: 0 }
+        buttons: { type: integer, minimum: 0 }
+        lx: { type: integer }
+        ly: { type: integer }
+        rx: { type: integer }
+        ry: { type: integer }
+        l2: { type: integer, minimum: 0, maximum: 255 }
+        r2: { type: integer, minimum: 0, maximum: 255 }
+    Control:
+      type: object
+      additionalProperties: false
+      description: DataChannel "control". quality applies on the next session.
+      properties:
+        t: { enum: [quality, stop] }
+        level: { enum: ["360p", "540p", "720p", "1080p"] }
+    Signal:
+      type: object
+      description: |
+        {type:offer,sdp} from the browser.
+        {type:answer,sdp} from the server.
+        {type:candidate,candidate} either way.
+        {type:state,state:connecting|streaming|ended,reason} from the server.
+        {type:error,code,message} from the server.
+    Event:
+      type: object
+      description: |
+        queue.update, turn.ready, turn.started, turn.warning, turn.ended, queue.locked.
+        claimDeadline and endsAt are absolute UTC. secondsLeft is a hint.
