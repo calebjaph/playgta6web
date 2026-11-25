@@ -254,9 +254,58 @@ func (s *Service) Stop(ctx context.Context, turnID uuid.UUID) error {
 	})
 }
 
-func (s *Service) ExtendPlayer(ctx context.Context, userID, turnID uuid.UUID) error {
-	return s.onTurn(ctx, turnID, func(st *turnengine.State) ([]turnengine.Effect, error) {
-		return st.ExtendPlayer(s.clock.Now(), userID, turnID)
+func (s *Service) ExtensionAvailable(ctx context.Context, userID, turnID uuid.UUID) (bool, error) {
+	var status string
+	var endsAt *time.Time
+	var extensions int
+	err := s.pool.QueryRow(ctx, `
+		SELECT status, ends_at, extensions FROM turns WHERE id = $1 AND user_id = $2`,
+		turnID, userID).Scan(&status, &endsAt, &extensions)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, turnengine.NewError(turnengine.CodeNotYourTurn)
+	}
+	if err != nil {
+		return false, err
+	}
+	return status == turnengine.StatusActive && endsAt != nil && s.clock.Now().Before(*endsAt) &&
+		extensions < s.Params().MaxExtensions, nil
+}
+
+func (s *Service) BuyExtension(ctx context.Context, userID, turnID uuid.UUID, in payments.Submission) error {
+	deviceID, err := s.deviceForTurn(ctx, turnID)
+	if err != nil {
+		return err
+	}
+	return s.withDevice(ctx, deviceID, func(tx pgx.Tx, st *turnengine.State) ([]turnengine.Effect, error) {
+		now := s.clock.Now()
+		if err := st.CanBuyExtension(now, userID, turnID); err != nil {
+			return nil, err
+		}
+		return nil, payments.SubmitExtension(ctx, tx, userID, turnID, in, now)
+	})
+}
+
+func (s *Service) ApproveExtension(ctx context.Context, paymentID, turnID, reviewer uuid.UUID) error {
+	deviceID, err := s.deviceForTurn(ctx, turnID)
+	if err != nil {
+		return err
+	}
+	var applied bool
+	var reviewedAt time.Time
+	return s.withDeviceAfterSave(ctx, deviceID, func(tx pgx.Tx, st *turnengine.State) ([]turnengine.Effect, error) {
+		userID, minutes, err := payments.PendingExtension(ctx, tx, paymentID, turnID)
+		if err != nil {
+			return nil, err
+		}
+		reviewedAt = s.clock.Now()
+		effects := st.Tick(reviewedAt)
+		extension := st.ApplyPaidExtension(reviewedAt, userID, turnID, minutes)
+		applied = len(extension) > 0
+		return append(effects, extension...), nil
+	}, func(tx pgx.Tx) error {
+		// Persist any turn expiry first so its original pass is settled
+		// before approving the extension as a pass for a future turn.
+		return payments.ApproveExtension(ctx, tx, paymentID, reviewer, applied, reviewedAt)
 	})
 }
 
@@ -323,11 +372,8 @@ func (s *Service) Queue(ctx context.Context, userID uuid.UUID) (Snapshot, error)
 }
 
 func (s *Service) onTurn(ctx context.Context, turnID uuid.UUID, fn func(*turnengine.State) ([]turnengine.Effect, error)) error {
-	var deviceID uuid.UUID
-	if err := s.pool.QueryRow(ctx, `SELECT device_id FROM turns WHERE id = $1`, turnID).Scan(&deviceID); err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return turnengine.NewError(turnengine.CodeNotFound)
-		}
+	deviceID, err := s.deviceForTurn(ctx, turnID)
+	if err != nil {
 		return err
 	}
 	return s.withDevice(ctx, deviceID, func(_ pgx.Tx, st *turnengine.State) ([]turnengine.Effect, error) {
@@ -335,7 +381,22 @@ func (s *Service) onTurn(ctx context.Context, turnID uuid.UUID, fn func(*turneng
 	})
 }
 
+func (s *Service) deviceForTurn(ctx context.Context, turnID uuid.UUID) (uuid.UUID, error) {
+	var deviceID uuid.UUID
+	if err := s.pool.QueryRow(ctx, `SELECT device_id FROM turns WHERE id = $1`, turnID).Scan(&deviceID); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return uuid.Nil, turnengine.NewError(turnengine.CodeNotFound)
+		}
+		return uuid.Nil, err
+	}
+	return deviceID, nil
+}
+
 func (s *Service) withDevice(ctx context.Context, deviceID uuid.UUID, fn func(pgx.Tx, *turnengine.State) ([]turnengine.Effect, error)) error {
+	return s.withDeviceAfterSave(ctx, deviceID, fn, nil)
+}
+
+func (s *Service) withDeviceAfterSave(ctx context.Context, deviceID uuid.UUID, fn func(pgx.Tx, *turnengine.State) ([]turnengine.Effect, error), afterSave func(pgx.Tx) error) error {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return err
@@ -354,6 +415,11 @@ func (s *Service) withDevice(ctx context.Context, deviceID uuid.UUID, fn func(pg
 	}
 	if err := s.save(ctx, tx, deviceID, st, effects); err != nil {
 		return err
+	}
+	if afterSave != nil {
+		if err := afterSave(tx); err != nil {
+			return err
+		}
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return err

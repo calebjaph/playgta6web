@@ -22,6 +22,7 @@ const COPY: Record<string, string> = {
   NOT_YOUR_TURN: 'Ese turno no es tuyo.',
   CLAIM_EXPIRED: 'Se pasó el tiempo para reclamar el turno.',
   NO_EXTENSION_AVAILABLE: 'No hay prórroga disponible.',
+  OPENING_TIME_INVALID: 'Elige una fecha y hora futuras para activar el contador.',
   DEVICE_BUSY: 'La consola ya está ocupada.',
   DEVICE_OFFLINE: 'La consola no responde.',
   RATE_LIMITED: 'Demasiados intentos. Espera un momento.',

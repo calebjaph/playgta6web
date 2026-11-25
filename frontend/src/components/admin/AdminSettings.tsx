@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { request } from '../../lib/api'
 import type { PaymentPlan } from '../../lib/types'
 import { GtaButton } from '../ui/GtaButton'
+import { OpeningCountdownSettings } from './OpeningCountdownSettings'
 
 interface RoomSettings {
   maxTurnsPerDay: number
@@ -19,6 +20,15 @@ interface PlanDraft {
 }
 
 export function AdminSettings({ token }: { token: string }) {
+  return (
+    <div className="grid max-w-xl gap-4">
+      <OpeningCountdownSettings token={token} />
+      <RoomSettingsForm token={token} />
+    </div>
+  )
+}
+
+function RoomSettingsForm({ token }: { token: string }) {
   const [settings, setSettings] = useState<RoomSettings | null>(null)
   const [plans, setPlans] = useState<PlanDraft[]>([])
   const nextPlanId = useRef(0)

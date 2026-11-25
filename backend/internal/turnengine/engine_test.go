@@ -141,11 +141,12 @@ func TestExtensionRearmsWarningsAndIsOnce(t *testing.T) {
 	_, _ = s.NoteStreaming(now, t0.ID)
 	end := *s.byID(t0.ID).EndsAt
 	_ = s.Tick(end.Add(-5 * time.Second))
-	if _, err := s.ExtendPlayer(end.Add(-5*time.Second), user, t0.ID); err != nil {
+	if err := s.CanBuyExtension(end.Add(-5*time.Second), user, t0.ID); err != nil {
 		t.Fatal(err)
 	}
+	s.ApplyPaidExtension(end.Add(-5*time.Second), user, t0.ID, 15)
 	turn := s.byID(t0.ID)
-	if turn.Extensions != 1 || !turn.EndsAt.Equal(end.Add(10*time.Minute)) {
+	if turn.Extensions != 1 || turn.DurationMin != 25 || !turn.EndsAt.Equal(end.Add(15*time.Minute)) {
 		t.Fatalf("extend %+v", turn.EndsAt)
 	}
 	if len(turn.Warned) != 0 {
@@ -156,17 +157,20 @@ func TestExtensionRearmsWarningsAndIsOnce(t *testing.T) {
 	if len(kinds(ev, "turn.warning")) != 1 || !warned(s.byID(t0.ID), 60) {
 		t.Fatalf("rearmed warning %+v warned %v", ev, s.byID(t0.ID).Warned)
 	}
-	if _, err := s.ExtendPlayer(turn.EndsAt.Add(-50*time.Second), user, t0.ID); err == nil || err.Error() != CodeNoExtensionAvailable {
+	if err := s.CanBuyExtension(turn.EndsAt.Add(-50*time.Second), user, t0.ID); err == nil || err.Error() != CodeNoExtensionAvailable {
 		t.Fatalf("second extend %v", err)
 	}
-	// A fresh turn with someone waiting cannot extend.
+	// A paid extension is available while another player waits.
 	s2 := newState()
 	u, _, _ := s2.Enqueue(now, user, "ada", "player", dev, 10, Quota{})
 	_, _, _ = s2.Enqueue(now, other, "bea", "player", dev, 10, Quota{})
 	_, _, _ = s2.Claim(now, user, u.ID)
 	_, _ = s2.NoteStreaming(now, u.ID)
-	if _, err := s2.ExtendPlayer(now, user, u.ID); err == nil || err.Error() != CodeNoExtensionAvailable {
+	if err := s2.CanBuyExtension(now, user, u.ID); err != nil {
 		t.Fatalf("queued extend %v", err)
+	}
+	if effects := s2.ApplyPaidExtension(now.Add(10*time.Minute), user, u.ID, 15); len(effects) != 0 {
+		t.Fatalf("extension revived an expired turn: %v", effects)
 	}
 }
 

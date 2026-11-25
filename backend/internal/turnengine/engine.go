@@ -328,16 +328,33 @@ func (s *State) Stop(now time.Time, turnID uuid.UUID) []Effect {
 	return ev
 }
 
-// ExtendPlayer adds 10 minutes once, and only while nobody is waiting.
-func (s *State) ExtendPlayer(now time.Time, userID, turnID uuid.UUID) ([]Effect, error) {
+func (s *State) CanBuyExtension(now time.Time, userID, turnID uuid.UUID) error {
+	t := s.extensionTarget(now, userID, turnID)
+	if t == nil {
+		return code(CodeNotYourTurn)
+	}
+	if t.Extensions >= s.Params.MaxExtensions {
+		return code(CodeNoExtensionAvailable)
+	}
+	return nil
+}
+
+// ApplyPaidExtension honors a purchase accepted while the owner was eligible.
+func (s *State) ApplyPaidExtension(now time.Time, userID, turnID uuid.UUID, minutes int) []Effect {
+	t := s.extensionTarget(now, userID, turnID)
+	if t == nil || minutes <= 0 {
+		return nil
+	}
+	t.DurationMin += minutes
+	return s.extend(t, now, minutes, true)
+}
+
+func (s *State) extensionTarget(now time.Time, userID, turnID uuid.UUID) *Turn {
 	t := s.byID(turnID)
-	if t == nil || t.UserID != userID || t.Status != StatusActive {
-		return nil, code(CodeNotYourTurn)
+	if t == nil || t.UserID != userID || t.Status != StatusActive || t.EndsAt == nil || !now.Before(*t.EndsAt) {
+		return nil
 	}
-	if s.queuedCount() > 0 || t.Extensions >= s.Params.MaxExtensions {
-		return nil, code(CodeNoExtensionAvailable)
-	}
-	return s.extend(t, now, 10, true), nil
+	return t
 }
 
 // ExtendAdmin adds minutes without consuming the player's extension budget.

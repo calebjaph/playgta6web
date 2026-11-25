@@ -148,6 +148,7 @@ func (a *App) Handler() http.Handler {
 			r.Post("/queue", a.enqueue)
 			r.Delete("/queue/me", a.leaveQueue)
 			r.Post("/turns/{id}/claim", a.claim)
+			r.Get("/turns/{id}/extend", a.extensionCheckout)
 			r.Post("/turns/{id}/extend", a.extend)
 			r.Get("/sessions/{id}/stats", a.stats)
 			r.Get("/payments", a.myPayment)
@@ -165,6 +166,8 @@ func (a *App) Handler() http.Handler {
 				r.Delete("/queue", a.clearQueue)
 				r.Get("/settings", a.getSettings)
 				r.Patch("/settings", a.patchSettings)
+				r.Get("/settings/opening", a.getOpeningCountdown)
+				r.Put("/settings/opening", a.saveOpeningCountdown)
 				r.Get("/payments", a.paymentHistory)
 				r.Post("/payments/methods", a.savePaymentMethods)
 				r.Post("/payments/yappy", a.saveYappy)
@@ -227,6 +230,14 @@ func (a *App) lobby(w http.ResponseWriter, r *http.Request) {
 	body["registrationEnabled"] = a.Cfg.RegistrationEnabled
 	body["publicStream"] = true
 	body["bootstrap"] = users == 0
+	countdown, err := a.loadOpeningCountdown(r.Context())
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	if countdown.Enabled && countdown.OpensAt != nil && countdown.OpensAt.After(snap.ServerTime) {
+		body["openingCountdown"] = countdown
+	}
 	devs := make([]map[string]any, 0, len(list))
 	for _, d := range list {
 		devs = append(devs, deviceJSON(d))
@@ -279,17 +290,12 @@ func (a *App) myPayment(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *App) submitPayment(w http.ResponseWriter, r *http.Request) {
-	var body struct {
-		Minutes int      `json:"minutes"`
-		Dollars *float64 `json:"dollars"`
-		Method  string   `json:"method"`
-		Proof   string   `json:"proof"`
-	}
+	var body payments.Submission
 	if err := decode(w, r, &body, 4<<20); err != nil {
 		writeAPI(w, http.StatusBadRequest, "PROOF_INVALID")
 		return
 	}
-	if err := a.Payments.Submit(r.Context(), currentUser(r).ID, body.Minutes, body.Dollars, body.Method, body.Proof, a.Clock.Now()); err != nil {
+	if err := a.Payments.Submit(r.Context(), currentUser(r).ID, body, a.Clock.Now()); err != nil {
 		writeErr(w, err)
 		return
 	}
@@ -366,7 +372,22 @@ func (a *App) reviewPayment(w http.ResponseWriter, r *http.Request) {
 		writeAPI(w, http.StatusBadRequest, "INVALID")
 		return
 	}
-	if err := a.Payments.Review(r.Context(), id, currentUser(r).ID, body.Approve, body.Reason, a.Clock.Now()); err != nil {
+	ctx := r.Context()
+	reviewer := currentUser(r).ID
+	if !body.Approve {
+		err = a.Payments.Review(ctx, id, reviewer, false, body.Reason, a.Clock.Now())
+	} else {
+		var turn uuid.NullUUID
+		turn, err = a.Payments.ReviewTurn(ctx, id)
+		if err == nil {
+			if turn.Valid {
+				err = a.Turns.ApproveExtension(ctx, id, turn.UUID, reviewer)
+			} else {
+				err = a.Payments.Review(ctx, id, reviewer, true, body.Reason, a.Clock.Now())
+			}
+		}
+	}
+	if err != nil {
 		writeErr(w, err)
 		return
 	}
@@ -401,6 +422,10 @@ func paymentJSON(p *payments.Payment) any {
 	}
 	if p.Reason != "" {
 		m["reason"] = p.Reason
+	}
+	if p.ExtensionTurnID.Valid {
+		m["extensionTurnId"] = p.ExtensionTurnID.UUID
+		m["extended"] = p.Status == "used" && !p.TurnID.Valid
 	}
 	if p.ReviewedBy != "" {
 		m["reviewedBy"] = p.ReviewedBy
@@ -779,17 +804,73 @@ func (a *App) openSession(ctx context.Context, sessionID, turnID, userID uuid.UU
 	return err
 }
 
+func (a *App) extensionCheckout(w http.ResponseWriter, r *http.Request) {
+	if currentUser(r).Role != auth.RolePlayer {
+		writeAPI(w, http.StatusForbidden, turnengine.CodeRoleForbidden)
+		return
+	}
+	id, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		writeAPI(w, http.StatusBadRequest, "INVALID")
+		return
+	}
+	a.writeExtensionCheckout(w, r, id)
+}
+
+func (a *App) writeExtensionCheckout(w http.ResponseWriter, r *http.Request, turnID uuid.UUID) {
+	ctx := r.Context()
+	userID := currentUser(r).ID
+	available, err := a.Turns.ExtensionAvailable(ctx, userID, turnID)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	accounts, err := a.Payments.Load(ctx)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	catalog, err := payments.LoadCatalog(ctx, a.Pool)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	mine, err := a.Payments.MineExtension(ctx, userID, turnID)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"methods": accounts.Public(), "plans": catalog.ExtensionPlans(),
+		"payment": paymentJSON(mine), "available": available,
+	})
+}
+
 func (a *App) extend(w http.ResponseWriter, r *http.Request) {
 	id, err := uuid.Parse(chi.URLParam(r, "id"))
 	if err != nil {
 		writeAPI(w, http.StatusBadRequest, "INVALID")
 		return
 	}
-	if err := a.Turns.ExtendPlayer(r.Context(), currentUser(r).ID, id); err != nil {
+	u := currentUser(r)
+	if u.Role != auth.RolePlayer {
+		writeAPI(w, http.StatusForbidden, turnengine.CodeRoleForbidden)
+		return
+	}
+	var body payments.Submission
+	if err := decode(w, r, &body, 4<<20); err != nil {
+		writeAPI(w, http.StatusBadRequest, "PROOF_INVALID")
+		return
+	}
+	if body.Dollars == nil {
+		writeAPI(w, http.StatusConflict, "PAYMENT_PLAN_CHANGED")
+		return
+	}
+	if err := a.Turns.BuyExtension(r.Context(), u.ID, id, body); err != nil {
 		writeErr(w, err)
 		return
 	}
-	w.WriteHeader(http.StatusNoContent)
+	a.writeExtensionCheckout(w, r, id)
 }
 
 func (a *App) stats(w http.ResponseWriter, r *http.Request) {

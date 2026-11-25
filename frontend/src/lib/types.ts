@@ -54,6 +54,8 @@ export interface Payment extends PaymentPlan {
   reviewedBy?: string
   reason?: string
   hasProof: boolean
+  extensionTurnId?: string
+  extended?: boolean
 }
 
 export interface PaymentHistoryPage {
@@ -74,6 +76,7 @@ export interface TurnState {
   plans: PaymentPlan[]
   phase: TurnPhase
   remainingMs: number
+  openingRemainingMs: number
   turnMs: number
   epoch: number
   activeId: string | null
@@ -98,6 +101,11 @@ export interface TurnState {
   mine: QueueTurn | null
   currentTurnId: string | null
   nextTurnId: string | null
+}
+
+export interface OpeningCountdown {
+  enabled: boolean
+  opensAt: string | null
 }
 
 export type QueueKind = 'priority'

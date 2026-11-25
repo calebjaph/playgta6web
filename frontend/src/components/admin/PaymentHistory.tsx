@@ -15,6 +15,12 @@ const date = new Intl.DateTimeFormat('es-PA', {
   dateStyle: 'medium', timeStyle: 'short', timeZone: 'America/Panama',
 })
 
+function paymentStatus(payment: Payment) {
+  if (payment.extended) return 'Minutos añadidos'
+  if (payment.extensionTurnId && payment.status === 'approved') return 'Disponible como pase'
+  return labels[payment.status]
+}
+
 export function PaymentHistory({
   result, filter, search, onFilter, onSearch, onPage, receipt, busy, onOpen, onClose, onReview,
 }: {
@@ -53,7 +59,7 @@ export function PaymentHistory({
         <section id="payment-proof-viewer" tabIndex={-1} className="mt-4 border border-turquoise/30 bg-ink/50 p-4" aria-label="Comprobante seleccionado">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h3 className="break-words font-bold text-cream">{opened.username || opened.playerId} · {formatDollars(opened.dollars)} / {opened.minutes} min</h3>
+              <h3 className="break-words font-bold text-cream">{opened.username || opened.playerId} · {formatDollars(opened.dollars)} / {opened.minutes} min{opened.extensionTurnId && ' · Ampliación'}</h3>
               <p className="mt-1 break-all text-sm text-cream/70">{opened.method === 'bank' ? 'Transferencia' : 'Yappy'} · {opened.recipient}</p>
             </div>
             <GtaButton size="sm" variant="ghost" onClick={onClose}>Cerrar comprobante</GtaButton>
@@ -73,7 +79,7 @@ export function PaymentHistory({
             </>
           ) : (
             <p className="mt-3 text-sm text-cream/75">
-              {labels[opened.status]}{opened.reviewedBy && ` · ${opened.reviewedBy}`}{opened.reviewedAt && ` · ${date.format(opened.reviewedAt)}`}
+              {paymentStatus(opened)}{opened.reviewedBy && ` · ${opened.reviewedBy}`}{opened.reviewedAt && ` · ${date.format(opened.reviewedAt)}`}
               {opened.reason && ` · ${opened.reason}`}
             </p>
           )}
@@ -105,10 +111,10 @@ export function PaymentHistory({
           {history.map((item) => (
             <li key={item.id} className="grid gap-3 p-3 sm:grid-cols-[minmax(0,1fr)_auto_auto] sm:items-center">
               <div className="min-w-0">
-                <p className="break-words font-semibold text-cream">{item.username || item.playerId} · {formatDollars(item.dollars)} / {item.minutes} min</p>
+                <p className="break-words font-semibold text-cream">{item.username || item.playerId} · {formatDollars(item.dollars)} / {item.minutes} min{item.extensionTurnId && ' · Ampliación'}</p>
                 <p className="mt-1 text-xs text-cream/65">{item.method === 'bank' ? 'Transferencia' : 'Yappy'} · {date.format(item.createdAt)}</p>
               </div>
-              <span className={item.status === 'pending' ? 'text-sm text-sun' : 'text-sm text-cream/75'}>{labels[item.status]}</span>
+              <span className={item.status === 'pending' ? 'text-sm text-sun' : 'text-sm text-cream/75'}>{paymentStatus(item)}</span>
               {item.hasProof ? (
                 <GtaButton size="sm" variant="ghost" disabled={busy} onClick={() => { setReason(''); onOpen(item) }}>
                   {item.status === 'pending' ? 'Revisar comprobante' : 'Ver comprobante'}

@@ -51,6 +51,15 @@ func (c Catalog) Plans() []Plan {
 	return c
 }
 
+func (c Catalog) ExtensionPlans() []Plan {
+	plans := slices.Clone(c.Plans())
+	for i := range plans {
+		cents := int64(math.Round(plans[i].Dollars * 100))
+		plans[i].Dollars = float64((cents*110+50)/100) / 100
+	}
+	return plans
+}
+
 func (c Catalog) Durations(fallback []int) []int {
 	if c == nil {
 		return fallback

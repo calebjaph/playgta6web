@@ -21,19 +21,28 @@ import (
 const maxProof = 2 << 20
 
 type Payment struct {
-	ID         uuid.UUID
-	UserID     uuid.UUID
-	Username   string
-	Minutes    int
-	Dollars    float64
-	Method     string
-	Recipient  string
-	Status     string
-	Reason     string
-	ReviewedBy string
-	CreatedAt  time.Time
-	ReviewedAt *time.Time
-	HasProof   bool
+	ID              uuid.UUID
+	UserID          uuid.UUID
+	Username        string
+	Minutes         int
+	Dollars         float64
+	Method          string
+	Recipient       string
+	Status          string
+	Reason          string
+	ReviewedBy      string
+	CreatedAt       time.Time
+	ReviewedAt      *time.Time
+	HasProof        bool
+	TurnID          uuid.NullUUID
+	ExtensionTurnID uuid.NullUUID
+}
+
+type Submission struct {
+	Minutes int      `json:"minutes"`
+	Dollars *float64 `json:"dollars"`
+	Method  string   `json:"method"`
+	Proof   string   `json:"proof"`
 }
 
 // Accounts is what the admin saves. Disabled methods are kept so the form can be edited later.
@@ -81,10 +90,14 @@ func New(pool *pgxpool.Pool) *Service {
 }
 
 func (s *Service) Load(ctx context.Context) (Accounts, error) {
+	return loadAccounts(ctx, s.pool)
+}
+
+func loadAccounts(ctx context.Context, q queryRower) (Accounts, error) {
 	var raw []byte
-	err := s.pool.QueryRow(ctx, `SELECT value FROM settings WHERE key = 'payments'`).Scan(&raw)
+	err := q.QueryRow(ctx, `SELECT value FROM settings WHERE key = 'payments'`).Scan(&raw)
 	if errors.Is(err, pgx.ErrNoRows) {
-		alias, err := s.legacyYappy(ctx)
+		alias, err := legacyYappy(ctx, q)
 		if err != nil {
 			return Accounts{}, err
 		}
@@ -103,9 +116,9 @@ func (s *Service) Load(ctx context.Context) (Accounts, error) {
 	return body, nil
 }
 
-func (s *Service) legacyYappy(ctx context.Context) (string, error) {
+func legacyYappy(ctx context.Context, q queryRower) (string, error) {
 	var raw []byte
-	err := s.pool.QueryRow(ctx, `SELECT value FROM settings WHERE key = 'yappy'`).Scan(&raw)
+	err := q.QueryRow(ctx, `SELECT value FROM settings WHERE key = 'yappy'`).Scan(&raw)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", nil
 	}
@@ -188,15 +201,30 @@ func (a Accounts) Public() []Method {
 }
 
 func (s *Service) Mine(ctx context.Context, userID uuid.UUID) (*Payment, error) {
+	return s.mine(ctx, userID, uuid.NullUUID{})
+}
+
+func (s *Service) MineExtension(ctx context.Context, userID, turnID uuid.UUID) (*Payment, error) {
+	return s.mine(ctx, userID, uuid.NullUUID{UUID: turnID, Valid: true})
+}
+
+func (s *Service) mine(ctx context.Context, userID uuid.UUID, extensionTurn uuid.NullUUID) (*Payment, error) {
 	row := s.pool.QueryRow(ctx, `
 		SELECT p.id, p.user_id, u.username, p.minutes, p.dollars, p.method, p.recipient, p.status,
-		       coalesce(p.reason, ''), coalesce(r.username, ''), p.created_at, p.reviewed_at
+		       coalesce(p.reason, ''), coalesce(r.username, ''), p.created_at, p.reviewed_at,
+		       p.turn_id, p.extension_turn_id
 		FROM payments p
 		JOIN users u ON u.id = p.user_id
 		LEFT JOIN users r ON r.id = p.reviewed_by
-		WHERE p.user_id = $1
-		ORDER BY p.created_at DESC
-		LIMIT 1`, userID)
+		WHERE p.user_id = $1 AND (
+		    p.extension_turn_id = $2
+		    OR ($2 IS NULL AND (
+		        p.extension_turn_id IS NULL OR p.status IN ('pending', 'approved') OR p.turn_id IS NOT NULL
+		    ))
+		)
+		ORDER BY (p.status IN ('pending', 'approved', 'playing')) DESC,
+		         (p.extension_turn_id IS NOT NULL AND p.status = 'pending'), p.created_at DESC, p.id DESC
+		LIMIT 1`, userID, extensionTurn)
 	p, err := scanPayment(row)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
@@ -204,15 +232,28 @@ func (s *Service) Mine(ctx context.Context, userID uuid.UUID) (*Payment, error) 
 	return p, err
 }
 
-func (s *Service) Submit(ctx context.Context, userID uuid.UUID, minutes int, dollars *float64, method, proofB64 string, now time.Time) error {
-	accounts, err := s.Load(ctx)
+type paymentWriter interface {
+	queryRower
+	Exec(context.Context, string, ...any) (pgconn.CommandTag, error)
+}
+
+func (s *Service) Submit(ctx context.Context, userID uuid.UUID, in Submission, now time.Time) error {
+	return submit(ctx, s.pool, userID, uuid.NullUUID{}, in, now)
+}
+
+func SubmitExtension(ctx context.Context, tx pgx.Tx, userID, turnID uuid.UUID, in Submission, now time.Time) error {
+	return submit(ctx, tx, userID, uuid.NullUUID{UUID: turnID, Valid: true}, in, now)
+}
+
+func submit(ctx context.Context, q paymentWriter, userID uuid.UUID, extensionTurn uuid.NullUUID, in Submission, now time.Time) error {
+	accounts, err := loadAccounts(ctx, q)
 	if err != nil {
 		return err
 	}
 	var chosen Method
 	found := false
 	for _, item := range accounts.Public() {
-		if item.ID == method {
+		if item.ID == in.Method {
 			chosen = item
 			found = true
 		}
@@ -220,18 +261,22 @@ func (s *Service) Submit(ctx context.Context, userID uuid.UUID, minutes int, dol
 	if !found {
 		return turnengine.NewError("PAYMENT_CHANGED")
 	}
-	catalog, err := LoadCatalog(ctx, s.pool)
+	catalog, err := LoadCatalog(ctx, q)
 	if err != nil {
 		return err
 	}
-	plan, ok := planFor(catalog.Plans(), minutes)
-	if dollars != nil && (!ok || plan.Dollars != *dollars) {
+	plans := catalog.Plans()
+	if extensionTurn.Valid {
+		plans = catalog.ExtensionPlans()
+	}
+	plan, ok := planFor(plans, in.Minutes)
+	if in.Dollars != nil && (!ok || plan.Dollars != *in.Dollars) {
 		return turnengine.NewError("PAYMENT_PLAN_CHANGED")
 	}
 	if !ok {
 		return turnengine.NewError(turnengine.CodeDurationNotAllowed)
 	}
-	raw, err := base64.StdEncoding.DecodeString(proofB64)
+	raw, err := base64.StdEncoding.DecodeString(in.Proof)
 	if err != nil || len(raw) == 0 || len(raw) > maxProof {
 		return turnengine.NewError("PROOF_INVALID")
 	}
@@ -241,10 +286,12 @@ func (s *Service) Submit(ctx context.Context, userID uuid.UUID, minutes int, dol
 	}
 	sum := sha256.Sum256(raw)
 	var open string
-	err = s.pool.QueryRow(ctx, `
+	err = q.QueryRow(ctx, `
 		SELECT status FROM payments
 		WHERE user_id = $1 AND status IN ('pending', 'approved', 'playing')
-		LIMIT 1`, userID).Scan(&open)
+		  AND ($2::uuid IS NULL OR status <> 'playing')
+		ORDER BY (status = 'pending') DESC
+		LIMIT 1`, userID, extensionTurn).Scan(&open)
 	if err == nil {
 		if open == "pending" {
 			return turnengine.NewError("PAYMENT_PENDING")
@@ -254,12 +301,18 @@ func (s *Service) Submit(ctx context.Context, userID uuid.UUID, minutes int, dol
 	if !errors.Is(err, pgx.ErrNoRows) {
 		return err
 	}
-	_, err = s.pool.Exec(ctx, `
-		INSERT INTO payments (id, user_id, minutes, dollars, method, recipient, status, proof, mime, proof_hash, created_at)
-		VALUES ($1, $2, $3, $4, $5, $6, 'pending', $7, $8, $9, $10)`,
-		uuid.New(), userID, plan.Minutes, plan.Dollars, chosen.ID, chosen.Detail, raw, mime, sum[:], now)
+	_, err = q.Exec(ctx, `
+		INSERT INTO payments (id, user_id, minutes, dollars, method, recipient, status, proof, mime, proof_hash, created_at, extension_turn_id)
+		VALUES ($1, $2, $3, $4, $5, $6, 'pending', $7, $8, $9, $10, $11)`,
+		uuid.New(), userID, plan.Minutes, plan.Dollars, chosen.ID, chosen.Detail, raw, mime, sum[:], now, extensionTurn)
 	var pg *pgconn.PgError
 	if errors.As(err, &pg) && pg.Code == "23505" {
+		switch pg.ConstraintName {
+		case "payments_one_pending_per_user":
+			return turnengine.NewError("PAYMENT_PENDING")
+		case "payments_one_open_per_user":
+			return turnengine.NewError("PAYMENT_OPEN")
+		}
 		return turnengine.NewError("PROOF_REUSED")
 	}
 	return err
@@ -328,7 +381,8 @@ func (s *Service) History(ctx context.Context, status, player string, page int) 
 	}
 	list, err := s.pool.Query(ctx, `
 		SELECT p.id, p.user_id, u.username, p.minutes, p.dollars, p.method, p.recipient, p.status,
-		       coalesce(p.reason, ''), coalesce(r.username, ''), p.created_at, p.reviewed_at
+		       coalesce(p.reason, ''), coalesce(r.username, ''), p.created_at, p.reviewed_at,
+		       p.turn_id, p.extension_turn_id
 		FROM payments p
 		JOIN users u ON u.id = p.user_id
 		LEFT JOIN users r ON r.id = p.reviewed_by
@@ -354,16 +408,52 @@ func (s *Service) History(ctx context.Context, status, player string, page int) 
 }
 
 func (s *Service) Review(ctx context.Context, id, reviewer uuid.UUID, approve bool, reason string, now time.Time) error {
+	status := "rejected"
+	if approve {
+		status = "approved"
+	}
+	return review(ctx, s.pool, id, reviewer, status, reason, now)
+}
+
+func (s *Service) ReviewTurn(ctx context.Context, id uuid.UUID) (uuid.NullUUID, error) {
+	var turn uuid.NullUUID
+	err := s.pool.QueryRow(ctx, `SELECT extension_turn_id FROM payments WHERE id = $1 AND status = 'pending'`, id).Scan(&turn)
+	if errors.Is(err, pgx.ErrNoRows) {
+		err = turnengine.NewError("PAYMENT_NOT_PENDING")
+	}
+	return turn, err
+}
+
+func PendingExtension(ctx context.Context, tx pgx.Tx, id, turnID uuid.UUID) (uuid.UUID, int, error) {
+	var userID uuid.UUID
+	var minutes int
+	err := tx.QueryRow(ctx, `
+		SELECT user_id, minutes FROM payments
+		WHERE id = $1 AND extension_turn_id = $2 AND status = 'pending'
+		FOR UPDATE`, id, turnID).Scan(&userID, &minutes)
+	if errors.Is(err, pgx.ErrNoRows) {
+		err = turnengine.NewError("PAYMENT_NOT_PENDING")
+	}
+	return userID, minutes, err
+}
+
+func ApproveExtension(ctx context.Context, tx pgx.Tx, id, reviewer uuid.UUID, applied bool, now time.Time) error {
+	status := "approved"
+	if applied {
+		status = "used"
+	}
+	return review(ctx, tx, id, reviewer, status, "", now)
+}
+
+func review(ctx context.Context, q paymentWriter, id, reviewer uuid.UUID, status, reason string, now time.Time) error {
 	reason = strings.TrimSpace(reason)
 	if len(reason) > 250 {
 		return turnengine.NewError("INVALID")
 	}
-	status := "rejected"
-	if approve {
-		status = "approved"
+	if status != "rejected" {
 		reason = ""
 	}
-	tag, err := s.pool.Exec(ctx, `
+	tag, err := q.Exec(ctx, `
 		UPDATE payments SET status = $2, reason = NULLIF($3, ''), reviewed_by = $4, reviewed_at = $5
 		WHERE id = $1 AND status = 'pending'`, id, status, reason, reviewer, now)
 	if err != nil {
@@ -429,7 +519,7 @@ type scanner interface {
 func scanPayment(row scanner) (*Payment, error) {
 	var p Payment
 	err := row.Scan(&p.ID, &p.UserID, &p.Username, &p.Minutes, &p.Dollars, &p.Method, &p.Recipient, &p.Status,
-		&p.Reason, &p.ReviewedBy, &p.CreatedAt, &p.ReviewedAt)
+		&p.Reason, &p.ReviewedBy, &p.CreatedAt, &p.ReviewedAt, &p.TurnID, &p.ExtensionTurnID)
 	if err != nil {
 		return nil, err
 	}

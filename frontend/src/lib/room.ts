@@ -1,4 +1,4 @@
-import type { Friend, PaymentPlan, QueueEstimate, QueueTurn, Role, TurnState } from './types'
+import type { Friend, OpeningCountdown, PaymentPlan, QueueEstimate, QueueTurn, Role, TurnState } from './types'
 
 export interface LobbyPayload {
   serverTime: string
@@ -13,6 +13,7 @@ export interface LobbyPayload {
   registrationEnabled?: boolean
   bootstrap?: boolean
   publicStream?: boolean
+  openingCountdown?: OpeningCountdown
   devices?: TurnState['devices']
 }
 
@@ -41,6 +42,8 @@ export function toTurnState(payload: LobbyPayload, previous?: TurnState | null):
   const serverNow = Date.parse(payload.serverTime)
   const ends = current?.endsAt ? Date.parse(current.endsAt) : NaN
   const remainingMs = Number.isFinite(ends) ? Math.max(0, ends - serverNow) : 0
+  const opening = payload.openingCountdown
+  const opensIn = opening?.enabled && opening.opensAt ? Date.parse(opening.opensAt) - serverNow : 0
   const durations = payload.durationsMin?.length ? payload.durationsMin : previous?.durationsMin ?? [10, 30, 45]
   return {
     queue: order.map((turn) => turn.userId),
@@ -49,6 +52,7 @@ export function toTurnState(payload: LobbyPayload, previous?: TurnState | null):
     plans: payload.plans ?? previous?.plans ?? [],
     phase: current?.status === 'active' ? 'running' : 'idle',
     remainingMs,
+    openingRemainingMs: Number.isFinite(opensIn) ? Math.max(0, opensIn) : 0,
     turnMs: Math.max(1, (current?.durationMin ?? durations[0]) * 60_000),
     epoch: current ? Number.parseInt(current.id.replace(/-/g, '').slice(0, 8), 16) : 0,
     activeId: playing ? current?.userId ?? null : null,

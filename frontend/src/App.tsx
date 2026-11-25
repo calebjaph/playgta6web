@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
-import { Eye, Gamepad2, LoaderCircle, Maximize2, Minimize2, Monitor, Smartphone, WifiOff } from 'lucide-react'
+import { Clock3, Eye, Gamepad2, LoaderCircle, Maximize2, Minimize2, Monitor, Smartphone, WifiOff } from 'lucide-react'
 import { AccessPanel, type AccessMode } from './components/auth/AccessPanel'
 import { ControlGuide } from './components/game/ControlGuide'
+import { TurnInstructions } from './components/game/TurnInstructions'
 import { VideoPlayer } from './components/game/VideoPlayer'
 import { HeroLive } from './components/layout/HeroLive'
 import { HowItWorks } from './components/layout/HowItWorks'
@@ -42,6 +43,7 @@ function Room({ user }: { user: AuthUser | null }) {
     state,
     connected,
     remainingMs,
+    openingRemainingMs,
     turnMs,
     isMyTurn,
     canSendInput,
@@ -55,7 +57,9 @@ function Room({ user }: { user: AuthUser | null }) {
   const [accessMode, setAccessMode] = useState<AccessMode | null>(null)
   const [chosenPlan, setChosenPlan] = useState<number | null>(null)
   const [priorityOpen, setPriorityOpen] = useState(false)
+  const [extensionTurnId, setExtensionTurnId] = useState<string | null>(null)
   const [guideOpen, setGuideOpen] = useState(false)
+  const [dismissedInstructionsFor, setDismissedInstructionsFor] = useState<string | null>(null)
   const [controlMode, setControlMode] = useState<ControlMode>('onFoot')
   const [coarsePointer, setCoarsePointer] = useState(() => window.matchMedia(touchPointerQuery).matches)
   const [inputPreference, setInputPreference] = useState<PlayerInputMode | null>(null)
@@ -234,7 +238,7 @@ function Room({ user }: { user: AuthUser | null }) {
       <StatusTicker message={ticker.message} tone={ticker.tone} />
 
       <div className={gutter}>
-        <HeroLive streamState={streamState} publicView={publicView} />
+        <HeroLive streamState={streamState} publicView={publicView} openingRemainingMs={openingRemainingMs} />
 
         <div className="grid items-start gap-5 pb-4 lg:grid-cols-[minmax(0,1fr)_minmax(250px,26%)] xl:gap-7">
           <section id="sala" className="stream-panel panel-card scroll-mt-6 overflow-hidden" data-expanded={expanded} aria-label="Transmisión de PS5">
@@ -258,7 +262,7 @@ function Room({ user }: { user: AuthUser | null }) {
               aria-label="Área de juego"
               tabIndex={canPlay && inputMode === 'desktop' ? 0 : undefined}
               onClick={(event) => {
-                if (event.defaultPrevented || (event.target instanceof Element && event.target.closest('button, a, [role="button"]'))) return
+                if (event.defaultPrevented || !(event.target instanceof Element) || !event.target.closest('.game-video') || event.target.closest('button, a, [role="button"]')) return
                 void capturePointer()
               }}
               onKeyDown={(event) => {
@@ -268,10 +272,13 @@ function Room({ user }: { user: AuthUser | null }) {
                 void toggleFullscreen()
               }}
             >
+              {canPlay && mine && dismissedInstructionsFor !== mine.id && (
+                <TurnInstructions inputMode={inputMode} onDismiss={() => setDismissedInstructionsFor(mine.id)} />
+              )}
               <VideoPlayer
                 title="GTA 6"
                 isMyTurn={hasControl}
-                inputSuspended={guideOpen || priorityOpen}
+                inputSuspended={guideOpen || priorityOpen || extensionTurnId !== null}
                 inputMode={inputMode}
                 controlMode={controlMode}
                 controlSurface={controlSurface}
@@ -298,6 +305,15 @@ function Room({ user }: { user: AuthUser | null }) {
 
                 <EndOfTurnOverlay show={showExpired} nextPlayer={nextPlayer} expiredPlayer={expiredPlayer} />
 
+                {ownsTurn && user?.role === 'PLAYER' && mine && !mouseCaptured && (
+                  <button
+                    type="button"
+                    onClick={() => setExtensionTurnId(mine.id)}
+                    className={`absolute right-16 top-3 z-30 inline-flex min-h-10 items-center gap-1.5 border border-sun/55 bg-ink/90 px-2.5 text-xs font-bold text-sun hover:bg-sun hover:text-ink ${focusRing}`}
+                  >
+                    <Clock3 className="size-4" aria-hidden="true" /> Añadir tiempo
+                  </button>
+                )}
                 {(document.fullscreenEnabled || inputMode === 'touch' || expanded) && !mouseCaptured && (
                   <button
                     type="button"
@@ -511,6 +527,17 @@ function Room({ user }: { user: AuthUser | null }) {
 
         <ControlGuide open={guideOpen} yourTurn={ownsTurn} onClose={() => setGuideOpen(false)} />
 
+        {user && extensionTurnId && (
+          <PaymentPanel
+            user={user}
+            open
+            extension={{ turnId: extensionTurnId, active: ownsTurn && state?.currentTurnId === extensionTurnId }}
+            onClose={() => {
+              setExtensionTurnId(null)
+              refresh()
+            }}
+          />
+        )}
         {(!user || user.role === 'PLAYER') && (
           <PaymentPanel
             key={user?.id ?? 'guest'}

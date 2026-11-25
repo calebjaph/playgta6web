@@ -8,9 +8,10 @@ export function formatClock(ms: number): string {
 
 /** Texto breve para las estimaciones de espera de la cola. */
 const dollars = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', minimumFractionDigits: 0 })
+const dollarsWithCents = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', minimumFractionDigits: 2 })
 
-export function formatDollars(amount: number): string {
-  return dollars.format(amount)
+export function formatDollars(amount: number, showCents = false): string {
+  return (showCents ? dollarsWithCents : dollars).format(amount)
 }
 
 export function formatMinutes(minutes: number): string {

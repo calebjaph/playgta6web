@@ -81,7 +81,7 @@ paths:
       summary: Public room snapshot for the browser lobby
       responses:
         "200":
-          description: queue fields plus publicStream, registrationEnabled, bootstrap and devices
+          description: queue fields plus publicStream, registrationEnabled, bootstrap, devices and the openingCountdown when scheduled
   /api/v1/me:
     get:
       summary: Current user, role read from the database
@@ -179,12 +179,31 @@ paths:
         "101": { description: WebRTC signalling for one spectator }
         "404": { description: This turn is not streaming }
   /api/v1/turns/{id}/extend:
-    post:
-      summary: Player extension, +10 minutes, once, empty queue
+    get:
+      summary: Prices and receipt status for extending the caller's turn
       parameters:
         - $ref: "#/components/parameters/id"
       responses:
-        "204": { description: extended }
+        "200": { description: available, methods, plans with the 10% surcharge, and latest extension payment }
+    post:
+      summary: Submit a payment receipt for an extension while the caller's turn is active
+      parameters:
+        - $ref: "#/components/parameters/id"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [minutes, dollars, method, proof]
+              properties:
+                minutes: { type: integer, minimum: 1 }
+                dollars: { type: number }
+                method: { type: string }
+                proof: { type: string, contentEncoding: base64 }
+      responses:
+        "200": { description: Extension checkout with the receipt pending review }
+        "409": { description: Turn expired, extension limit reached, price changed, or a receipt is already pending }
   /api/v1/sessions/{id}/stats:
     get:
       summary: RTP counters for the owner or an admin
@@ -328,6 +347,27 @@ paths:
       responses:
         "200": { description: settings }
         "400": { $ref: "#/components/responses/Error" }
+  /api/v1/admin/settings/opening:
+    get:
+      summary: Read the opening countdown configuration
+      responses:
+        "200":
+          description: Countdown configuration
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OpeningCountdown"
+    put:
+      summary: Schedule, show, or hide the informational opening countdown
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/OpeningCountdown"
+      responses:
+        "200": { description: Saved countdown configuration }
+        "400": { $ref: "#/components/responses/Error" }
 components:
   parameters:
     id:
@@ -343,6 +383,13 @@ components:
           schema:
             $ref: "#/components/schemas/Error"
   schemas:
+    OpeningCountdown:
+      type: object
+      additionalProperties: false
+      required: [enabled, opensAt]
+      properties:
+        enabled: { type: boolean }
+        opensAt: { type: [string, 'null'], format: date-time }
     Error:
       type: object
       additionalProperties: false
@@ -366,6 +413,7 @@ components:
             - LAST_ADMIN
             - INVALID_CREDENTIALS
             - REGISTRATION_DISABLED
+            - OPENING_TIME_INVALID
             - INVALID
             - NOT_READY
             - NOT_FOUND

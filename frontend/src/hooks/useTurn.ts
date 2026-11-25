@@ -85,6 +85,7 @@ export function useTurn(token: string | undefined, onUnauthorized: (token: strin
   const fresh = connected && elapsed < FRESH_MS
   const running = state?.phase === 'running'
   const remainingMs = Math.max(0, (state?.remainingMs ?? 0) - (running ? elapsed : 0))
+  const openingRemainingMs = Math.max(0, (state?.openingRemainingMs ?? 0) - elapsed)
   const turnMs = Math.max(1, state?.turnMs ?? 0)
 
   // `isMyTurn` implica tener el turno Y que el reloj siga vivo.
@@ -97,6 +98,7 @@ export function useTurn(token: string | undefined, onUnauthorized: (token: strin
     state,
     connected: fresh,
     remainingMs,
+    openingRemainingMs,
     turnMs,
     isMyTurn,
     canSendInput,

@@ -89,10 +89,13 @@ export function AdminPayments({ token }: { token: string }) {
   }
 
   function review(id: string, approve: boolean, reason?: string) {
+    const extension = receipt?.payment.extensionTurnId
     void run(async () => {
       await request(`admin/payments/${id}/review`, { token, body: { approve, reason } })
       setReceipt(null)
-      setNotice(approve ? 'Pago aprobado. El turno quedó habilitado.' : 'Pago rechazado.')
+      setNotice(approve
+        ? extension ? 'Ampliación aprobada. El historial muestra cómo se aplicó.' : 'Pago aprobado. El turno quedó habilitado.'
+        : 'Pago rechazado.')
     })
   }
 
