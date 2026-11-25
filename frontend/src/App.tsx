@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Clock3, Eye, Gamepad2, LoaderCircle, Maximize2, Minimize2, Monitor, Smartphone, WifiOff } from 'lucide-react'
 import { AccessPanel, type AccessMode } from './components/auth/AccessPanel'
 import { ControlGuide } from './components/game/ControlGuide'
+import { OpeningVideo } from './components/game/OpeningVideo'
 import { TurnInstructions } from './components/game/TurnInstructions'
 import { VideoPlayer } from './components/game/VideoPlayer'
 import { HeroLive } from './components/layout/HeroLive'
@@ -52,7 +53,9 @@ function Room({ user }: { user: AuthUser | null }) {
     expiredId,
   } = useTurn(user?.token, renewSession)
   const play = usePlaySession(user?.token, state)
+  const openingVideoUrl = openingRemainingMs > 0 && !play.openLink ? state?.openingVideoUrl : null
   const [streamState, setStreamState] = useState<StreamState>('connecting')
+  const showingOpeningVideo = Boolean(openingVideoUrl && streamState === 'idle')
   const [stats, setStats] = useState<StreamStats | null>(null)
   const [accessMode, setAccessMode] = useState<AccessMode | null>(null)
   const [chosenPlan, setChosenPlan] = useState<number | null>(null)
@@ -241,18 +244,27 @@ function Room({ user }: { user: AuthUser | null }) {
         <HeroLive streamState={streamState} publicView={publicView} openingRemainingMs={openingRemainingMs} />
 
         <div className="grid items-start gap-5 pb-4 lg:grid-cols-[minmax(0,1fr)_minmax(250px,26%)] xl:gap-7">
-          <section id="sala" className="stream-panel panel-card scroll-mt-6 overflow-hidden" data-expanded={expanded} aria-label="Transmisión de PS5">
-            <PlayerHud
-              connected={connected}
-              authenticated={authenticated}
-              isMyTurn={ownsTurn}
-              inputReady={Boolean(state?.inputReady)}
-              paused={paused}
-              remainingMs={remainingMs}
-              turnMs={turnMs}
-              streamState={streamState}
-              stats={stats}
-            />
+          <section
+            id="sala"
+            className="stream-panel panel-card scroll-mt-6 overflow-hidden"
+            data-expanded={expanded}
+            aria-label={showingOpeningVideo ? 'Vídeo de apertura' : 'Transmisión de PS5'}
+          >
+            {showingOpeningVideo ? (
+              <p className="border-b border-cream/10 bg-ink px-4 py-3 text-xs font-bold uppercase tracking-wider text-sun">Presentación de Costa Roja</p>
+            ) : (
+              <PlayerHud
+                connected={connected}
+                authenticated={authenticated}
+                isMyTurn={ownsTurn}
+                inputReady={Boolean(state?.inputReady)}
+                paused={paused}
+                remainingMs={remainingMs}
+                turnMs={turnMs}
+                streamState={streamState}
+                stats={stats}
+              />
+            )}
 
             <div
               ref={controlSurface}
@@ -285,6 +297,7 @@ function Room({ user }: { user: AuthUser | null }) {
                 onToggleControlMode={toggleControlMode}
                 turnEpoch={state?.epoch ?? 0}
                 openLink={play.openLink}
+                idleContent={openingVideoUrl ? <OpeningVideo key={openingVideoUrl} url={openingVideoUrl} /> : undefined}
                 onStateChange={setStreamState}
                 onStats={setStats}
               >

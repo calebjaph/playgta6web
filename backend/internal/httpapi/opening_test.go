@@ -29,7 +29,7 @@ func TestOpeningCountdown(t *testing.T) {
 	admin := login(t, srv, "ada", "password-ok-1")
 	requestJSON(t, srv, "", http.MethodGet, settingsPath, nil, http.StatusUnauthorized)
 	settings := requestJSON(t, srv, admin, http.MethodGet, settingsPath, nil, http.StatusOK)
-	if settings["enabled"] != false || settings["opensAt"] != nil {
+	if settings["enabled"] != false || settings["opensAt"] != nil || settings["videoUrl"] != nil {
 		t.Fatalf("default settings: %v", settings)
 	}
 	assertHidden()
@@ -45,10 +45,20 @@ func TestOpeningCountdown(t *testing.T) {
 	}
 	opensAt := app.Clock.Now().Add(2 * time.Minute).In(time.FixedZone("Panama", -5*60*60))
 	wantTime := opensAt.UTC().Format(time.RFC3339)
-	save(admin, true, opensAt, http.StatusOK)
+	saveVideo := func(videoURL string, status int) map[string]any {
+		t.Helper()
+		return requestJSON(t, srv, admin, http.MethodPut, settingsPath, map[string]any{
+			"enabled": true, "opensAt": opensAt, "videoUrl": videoURL,
+		}, status)
+	}
+	const embed = "https://www.youtube-nocookie.com/embed/aBc0dEf9G-h"
+	saveVideo("https://youtu.be/aBc0dEf9G-h?si=sharing", http.StatusOK)
+	if invalid := saveVideo("javascript:alert(1)", http.StatusBadRequest); invalid["code"] != "OPENING_VIDEO_INVALID" {
+		t.Fatalf("invalid opening video: %v", invalid)
+	}
 	public := lobby()
 	publicOpening, ok := public["openingCountdown"].(map[string]any)
-	if !ok || publicOpening["opensAt"] != wantTime || public["registrationEnabled"] != true {
+	if !ok || publicOpening["opensAt"] != wantTime || publicOpening["videoUrl"] != embed || public["registrationEnabled"] != true {
 		t.Fatalf("public countdown while registration is open: %v", public)
 	}
 
@@ -78,14 +88,21 @@ func TestOpeningCountdown(t *testing.T) {
 
 	save(admin, false, opensAt, http.StatusOK)
 	settings = requestJSON(t, srv, admin, http.MethodGet, settingsPath, nil, http.StatusOK)
-	if settings["enabled"] != false || settings["opensAt"] != wantTime {
-		t.Fatalf("disabling should retain the date: %v", settings)
+	if settings["enabled"] != false || settings["opensAt"] != wantTime || settings["videoUrl"] != embed {
+		t.Fatalf("disabling should retain the date and video: %v", settings)
 	}
 	assertHidden()
 
 	save(admin, true, opensAt, http.StatusOK)
 	if lobby()["openingCountdown"] == nil {
 		t.Fatal("re-enabled countdown is missing")
+	}
+	if cleared := saveVideo("", http.StatusOK); cleared["videoUrl"] != "" {
+		t.Fatalf("clearing the video failed: %v", cleared)
+	}
+	const mp4 = "https://media.example.test/avance.mp4?v=2"
+	if saved := saveVideo(mp4, http.StatusOK); saved["videoUrl"] != mp4 {
+		t.Fatalf("direct MP4 was not saved: %v", saved)
 	}
 	app.Clock.(*clock.Manual).Advance(2 * time.Minute)
 	assertHidden()

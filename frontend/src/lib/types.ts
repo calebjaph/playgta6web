@@ -77,6 +77,7 @@ export interface TurnState {
   phase: TurnPhase
   remainingMs: number
   openingRemainingMs: number
+  openingVideoUrl: string | null
   turnMs: number
   epoch: number
   activeId: string | null
@@ -106,6 +107,7 @@ export interface TurnState {
 export interface OpeningCountdown {
   enabled: boolean
   opensAt: string | null
+  videoUrl?: string
 }
 
 export type QueueKind = 'priority'

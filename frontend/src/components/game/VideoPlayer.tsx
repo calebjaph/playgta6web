@@ -35,6 +35,7 @@ export interface VideoPlayerProps {
   onStats?: (stats: StreamStats) => void
   onExit?: () => void
   className?: string
+  idleContent?: ReactNode
   children?: ReactNode
 }
 
@@ -78,6 +79,7 @@ export function VideoPlayer({
   onStats,
   onExit,
   className,
+  idleContent,
   children,
 }: VideoPlayerProps) {
   const demoMode = demo ?? isDemoMode
@@ -469,18 +471,19 @@ export function VideoPlayer({
   }
 
   const endpointHost = window.location.host
+  const showingIdleContent = streamState === 'idle' && Boolean(idleContent)
 
   return (
     <>
       <div
-        className={cn('game-video relative aspect-video w-full overflow-hidden bg-ink', className)}
+        className={cn('game-video relative aspect-video w-full overflow-hidden bg-ink', showingIdleContent && 'min-h-[200px]', className)}
         data-stream-state={streamState}
       >
         <video
           ref={videoRef}
           className={cn(
             'absolute inset-0 h-full w-full bg-ink object-contain',
-            demoMode && 'hidden',
+            (demoMode || showingIdleContent) && 'hidden',
           )}
           autoPlay
           playsInline
@@ -518,11 +521,11 @@ export function VideoPlayer({
           </div>
         )}
 
-        {streamState === 'idle' && (
+        {streamState === 'idle' && (idleContent ?? (
           <div className="absolute inset-0 grid place-items-center bg-ink p-4 text-center text-cream/70" role="status">
             La transmisión comenzará cuando alguien juegue.
           </div>
-        )}
+        ))}
 
         {streamState === 'connecting' && (
           <ConnectingOverlay demoMode={demoMode} endpointHost={endpointHost} onExit={onExit} />

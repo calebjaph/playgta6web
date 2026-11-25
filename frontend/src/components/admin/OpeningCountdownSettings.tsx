@@ -37,7 +37,9 @@ export function OpeningCountdownSettings({ token }: { token: string }) {
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (!saved || saving) return
-    const dateTime = String(new FormData(event.currentTarget).get('opensAt') ?? '')
+    const fields = new FormData(event.currentTarget)
+    const dateTime = String(fields.get('opensAt') ?? '')
+    const videoUrl = String(fields.get('videoUrl') ?? '').trim()
     setSaving(true)
     setError('')
     setNotice('')
@@ -48,7 +50,7 @@ export function OpeningCountdownSettings({ token }: { token: string }) {
       const next = await request<OpeningCountdown>(settingsPath, {
         method: 'PUT',
         token,
-        body: { enabled, opensAt },
+        body: { enabled, opensAt, videoUrl },
       })
       setSaved(next)
       setNotice(next.enabled ? 'El contador ya se muestra en la portada.' : 'El contador está oculto.')
@@ -85,6 +87,20 @@ export function OpeningCountdownSettings({ token }: { token: string }) {
               />
             </label>
             <p id="opening-timezone" className="text-xs text-cream/70">Zona horaria de este dispositivo ({timeZone}).</p>
+            <label className="panel-field min-w-0">
+              Enlace del vídeo de apertura (opcional)
+              <input
+                key={saved.videoUrl}
+                className="w-full min-w-0"
+                type="url"
+                name="videoUrl"
+                defaultValue={saved.videoUrl ?? ''}
+                aria-describedby="opening-video-help"
+              />
+            </label>
+            <p id="opening-video-help" className="text-xs text-cream/70">
+              Usa un enlace de YouTube que permita inserción o un MP4 directo por HTTPS. Borra el enlace para retirar el vídeo.
+            </p>
           </fieldset>
           <GtaButton type="submit" className="justify-self-start" loading={saving}>Guardar contador</GtaButton>
         </>
