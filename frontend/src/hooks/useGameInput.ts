@@ -1,257 +1,246 @@
-import { useEffect, useRef, type RefObject } from 'react'
+import { useLayoutEffect, useRef, type RefObject } from 'react'
 import {
   KEY_TO_BUTTON,
   MOVE_KEYS,
   MOUSE_BUTTON_TO_CONTROL,
-  MOUSE_SENSITIVITY,
+  SWITCH_MODE_KEY,
+  type ControlMode,
 } from '../lib/inputMapping'
 import type { InputButton, InputMessage } from '../lib/types'
 
 interface UseGameInputOptions {
   enabled: boolean
-  onInput: (message: InputMessage) => boolean | void
-  practiceSurface?: RefObject<HTMLElement | null>
+  mode: ControlMode
+  epoch?: number
+  surface: RefObject<HTMLElement | null>
+  onInput: (message: InputMessage) => void
+  onToggleMode?: () => void
+  practice?: boolean
 }
 
-const clamp = (value: number) => Math.max(-1, Math.min(1, value))
+const mouseFrameMs = 1000 / 60
+const stickDeadZone = 0.16
+const pixelsForFullTurn = 28
 
 function isEditableTarget(target: EventTarget | null): boolean {
-  if (!(target instanceof HTMLElement)) return false
-  return Boolean(
-    target.closest('input, textarea, select, [contenteditable="true"], [role="textbox"]'),
+  return target instanceof Element && Boolean(
+    target.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="textbox"]'),
   )
 }
 
-/**
- * Traduce teclado + ratón a mensajes del protocolo de input.
- * - El ratón sólo controla la cámara cuando el puntero está capturado.
- * - Al perder foco/visibilidad se sueltan todos los botones (evita stuck inputs).
- * - Los sticks se envían como valores normalizados: X derecha +1, Y abajo +1.
- */
-export function useGameInput({ enabled, onInput, practiceSurface }: UseGameInputOptions) {
-  const sendRef = useRef(onInput)
-  sendRef.current = onInput
+/** Traduce teclado y ratón a botones y ejes normalizados del DualSense. */
+export function useGameInput({ enabled, mode, epoch, surface, onInput, onToggleMode, practice = false }: UseGameInputOptions) {
+  const send = useRef(onInput)
+  send.current = onInput
+  const toggle = useRef(onToggleMode)
+  toggle.current = onToggleMode
+  const sampleCamera = useRef<((frameMs: number) => void) | null>(null)
 
-  useEffect(() => {
-    if (!enabled) return
+  useLayoutEffect(() => {
+    if (!enabled || !surface.current) return
+    const area = surface.current
 
+    const keyButtons = KEY_TO_BUTTON[mode]
+    const mouseMapping = MOUSE_BUTTON_TO_CONTROL[mode]
+    const movement = MOVE_KEYS[mode]
+    const movementKeys = new Set<string>(Object.values(movement))
     const pressedKeys = new Set<string>()
     const mouseButtons = new Set<number>()
     const sentButtons = new Set<InputButton>()
-    const lastLeft = { x: 0, y: 0 }
-
-    // ── Envío ────────────────────────────────────────────────────────────
-    function dispatch(message: InputMessage) {
-      sendRef.current(message)
-    }
-
-    function setButton(button: InputButton, pressed: boolean, source: InputMessage['source']) {
-      if (pressed && sentButtons.has(button)) return
-      if (!pressed && !sentButtons.has(button)) return
-      if (pressed) sentButtons.add(button)
-      else sentButtons.delete(button)
-      dispatch({ type: 'button', button, pressed, ts: Date.now(), source })
-    }
-
-    function sendLeft(x: number, y: number, source: InputMessage['source'] = 'keys') {
-      if (Math.abs(x - lastLeft.x) < 0.001 && Math.abs(y - lastLeft.y) < 0.001) return
-      lastLeft.x = x
-      lastLeft.y = y
-      dispatch({ type: 'stick', stick: 'left', x, y, ts: Date.now(), source })
-    }
-
-    function sendRight(x: number, y: number, source: InputMessage['source'] = 'mouse') {
-      dispatch({ type: 'stick', stick: 'right', x: clamp(x), y: clamp(y), ts: Date.now(), source })
-    }
-
-    function computeLeftStick() {
-      let x = 0
-      let y = 0
-      if (MOVE_KEYS.left.some((key) => pressedKeys.has(key))) x -= 1
-      if (MOVE_KEYS.right.some((key) => pressedKeys.has(key))) x += 1
-      if (MOVE_KEYS.up.some((key) => pressedKeys.has(key))) y -= 1
-      if (MOVE_KEYS.down.some((key) => pressedKeys.has(key))) y += 1
-      if (x !== 0 && y !== 0) {
-        x *= Math.SQRT1_2
-        y *= Math.SQRT1_2
-      }
-      sendLeft(Number(x.toFixed(3)), Number(y.toFixed(3)))
-    }
-
-    function releaseKeyboard() {
-      for (const button of Array.from(sentButtons)) {
-        dispatch({ type: 'button', button, pressed: false, ts: Date.now(), source: 'keys' })
-      }
-      sentButtons.clear()
-      pressedKeys.clear()
-      sendLeft(0, 0)
-      lastLeft.x = 0
-      lastLeft.y = 0
-    }
-
-    // ── Ratón ────────────────────────────────────────────────────────────
-    let rafId = 0
+    let leftX = 0
+    let leftY = 0
+    let practiceFrame = 0
+    let previousPracticeFrame = 0
     let mouseDx = 0
     let mouseDy = 0
-    let rightWasMoving = false
+    let rightMoving = false
 
-    function coversPractice(target: EventTarget | null) {
-      return target instanceof Node && Boolean(practiceSurface?.current?.contains(target))
+    function contains(target: EventTarget | null) {
+      return target instanceof Node && area.contains(target)
     }
 
-    function readsMouse(event: MouseEvent) {
-      return practiceSurface ? coversPractice(event.target) : Boolean(document.pointerLockElement)
+    function mouseLocked() {
+      return document.pointerLockElement === area
     }
 
-    function heldByKeyboard(button: InputButton) {
-      return Array.from(pressedKeys).some((code) => KEY_TO_BUTTON[code] === button)
+    function sendStick(stick: 'left' | 'right', x: number, y: number) {
+      send.current({ type: 'stick', stick, x, y, ts: Date.now(), source: stick === 'left' ? 'keys' : 'mouse' })
     }
 
-    function stopMouseLoop() {
-      if (rafId) {
-        cancelAnimationFrame(rafId)
-        rafId = 0
+    function setButton(button: InputButton, pressed: boolean, source: 'keys' | 'mouse') {
+      if (sentButtons.has(button) === pressed) return
+      if (pressed) sentButtons.add(button)
+      else sentButtons.delete(button)
+      send.current({ type: 'button', button, pressed, ts: Date.now(), source })
+    }
+
+    function releaseButton(button: InputButton, source: 'keys' | 'mouse') {
+      for (const code of pressedKeys) {
+        if (keyButtons[code] === button) return
       }
+      for (const code of mouseButtons) {
+        if (mouseMapping[code] === button) return
+      }
+      setButton(button, false, source)
     }
 
-    function releaseMouse() {
-      for (const code of Array.from(mouseButtons)) {
-        const button = MOUSE_BUTTON_TO_CONTROL[code]
-        if (button && !heldByKeyboard(button)) setButton(button, false, 'mouse')
-      }
+    function updateLeftStick() {
+      const x = Number(pressedKeys.has(movement.right)) - Number(pressedKeys.has(movement.left))
+      const y = 'up' in movement
+        ? Number(pressedKeys.has(movement.down)) - Number(pressedKeys.has(movement.up))
+        : 0
+      const scale = Math.max(1, Math.hypot(x, y))
+      if (x / scale === leftX && y / scale === leftY) return
+      leftX = x / scale
+      leftY = y / scale
+      sendStick('left', leftX, leftY)
+    }
+
+    function releaseAll() {
+      pressedKeys.clear()
       mouseButtons.clear()
-      mouseDx = 0
-      mouseDy = 0
-      if (rightWasMoving) {
-        sendRight(0, 0)
-        rightWasMoving = false
-      }
-      stopMouseLoop()
+      for (const button of sentButtons) setButton(button, false, 'keys')
+      updateLeftStick()
+      window.cancelAnimationFrame(practiceFrame)
+      practiceFrame = 0
+      mouseDx = mouseDy = 0
+      if (rightMoving) sendStick('right', 0, 0)
+      rightMoving = false
     }
 
-    function mouseFrame() {
-      if (mouseDx !== 0 || mouseDy !== 0) {
-        sendRight(mouseDx * MOUSE_SENSITIVITY, mouseDy * MOUSE_SENSITIVITY)
-        mouseDx = 0
-        mouseDy = 0
-        rightWasMoving = true
-        rafId = requestAnimationFrame(mouseFrame)
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.defaultPrevented || isEditableTarget(event.target)) return
+      if (!contains(event.target) && (!mouseLocked() || practice)) return
+      if (!practice && document.querySelector('dialog[open]')) return
+      if (!practice && event.target instanceof Element && event.target.closest('button, a, [role="button"]')) return
+      if (event.metaKey || event.ctrlKey || event.altKey) return
+      if (event.code === 'Escape' && (practice || mouseLocked() || document.fullscreenElement === area)) return
+      if (event.code === 'Tab' && (event.shiftKey || (!practice && !mouseLocked()))) return
+
+      if (event.code === SWITCH_MODE_KEY && toggle.current) {
+        event.preventDefault()
+        if (!event.repeat) {
+          releaseAll()
+          toggle.current()
+        }
         return
       }
 
-      if (rightWasMoving) {
-        sendRight(0, 0)
-        rightWasMoving = false
+      const button = keyButtons[event.code]
+      const moves = movementKeys.has(event.code)
+      if (!button && !moves) return
+      event.preventDefault()
+      if (event.repeat || pressedKeys.has(event.code)) return
+
+      pressedKeys.add(event.code)
+      if (moves) updateLeftStick()
+      if (button) setButton(button, true, 'keys')
+    }
+
+    function onKeyUp(event: KeyboardEvent) {
+      if (!pressedKeys.delete(event.code)) return
+      event.preventDefault()
+      if (movementKeys.has(event.code)) updateLeftStick()
+      const button = keyButtons[event.code]
+      if (button) releaseButton(button, 'keys')
+    }
+
+    function readsMouse(event: MouseEvent) {
+      return practice ? contains(event.target) : mouseLocked()
+    }
+
+    function sampleMouse(frameMs: number) {
+      const x = mouseDx
+      const y = mouseDy
+      const distance = Math.hypot(x, y)
+      mouseDx = mouseDy = 0
+
+      if (distance > 0) {
+        // Conserva la dirección y compensa la zona muerta del stick virtual.
+        const frame = Math.max(8, Math.min(32, frameMs))
+        const speed = Math.min(1, (distance * mouseFrameMs) / (pixelsForFullTurn * frame))
+        const strength = stickDeadZone + (1 - stickDeadZone) * speed
+        sendStick('right', (x / distance) * strength, (y / distance) * strength)
+        rightMoving = true
+      } else if (rightMoving) {
+        sendStick('right', 0, 0)
+        rightMoving = false
       }
-      rafId = 0
+    }
+
+    function samplePractice(now: number) {
+      const elapsed = previousPracticeFrame ? now - previousPracticeFrame : mouseFrameMs
+      previousPracticeFrame = now
+      sampleMouse(elapsed)
+      practiceFrame = rightMoving ? window.requestAnimationFrame(samplePractice) : 0
     }
 
     function onMouseMove(event: MouseEvent) {
       if (!readsMouse(event)) return
       mouseDx += event.movementX || 0
       mouseDy += event.movementY || 0
-      if (!rafId) rafId = requestAnimationFrame(mouseFrame)
+      if (practice && !practiceFrame) {
+        previousPracticeFrame = 0
+        practiceFrame = window.requestAnimationFrame(samplePractice)
+      }
     }
 
     function onMouseDown(event: MouseEvent) {
-      if (!readsMouse(event)) return
-      const button = MOUSE_BUTTON_TO_CONTROL[event.button]
-      if (!button) return
+      const button = mouseMapping[event.button]
+      if (!readsMouse(event) || !button) return
       event.preventDefault()
       mouseButtons.add(event.button)
       setButton(button, true, 'mouse')
     }
 
     function onMouseUp(event: MouseEvent) {
-      if (!mouseButtons.has(event.button)) return
-      const button = MOUSE_BUTTON_TO_CONTROL[event.button]
-      mouseButtons.delete(event.button)
-      if (button && !heldByKeyboard(button)) setButton(button, false, 'mouse')
+      if (!mouseButtons.delete(event.button)) return
+      releaseButton(mouseMapping[event.button], 'mouse')
     }
 
     function onContextMenu(event: MouseEvent) {
       if (readsMouse(event)) event.preventDefault()
     }
 
+    function onFocusIn(event: FocusEvent) {
+      if (!contains(event.target)) releaseAll()
+    }
+
     function onPointerLockChange() {
-      if (!document.pointerLockElement) releaseMouse()
-    }
-
-    // ── Teclado ──────────────────────────────────────────────────────────
-    function onKeyDown(event: KeyboardEvent) {
-      if (isEditableTarget(event.target)) return
-      if (practiceSurface ? !coversPractice(event.target) : document.querySelector('dialog[open]')) return
-      const button = KEY_TO_BUTTON[event.code]
-      const isMovement = Object.values(MOVE_KEYS).some((keys) =>
-        (keys as readonly string[]).includes(event.code),
-      )
-      if (!button && !isMovement) return
-      if (event.metaKey || event.ctrlKey || event.altKey) return
-
-      event.preventDefault()
-      if (event.repeat) return
-
-      const wasPressed = pressedKeys.has(event.code)
-      pressedKeys.add(event.code)
-
-      if (isMovement) computeLeftStick()
-
-      if (button && !wasPressed) {
-        const alreadyHeld = Array.from(pressedKeys).some(
-          (code) => code !== event.code && KEY_TO_BUTTON[code] === button,
-        )
-        if (!alreadyHeld) setButton(button, true, 'keys')
-      }
-    }
-
-    function onKeyUp(event: KeyboardEvent) {
-      if (isEditableTarget(event.target)) return
-      if (practiceSurface && !coversPractice(event.target)) return
-      const button = KEY_TO_BUTTON[event.code]
-      const isMovement = Object.values(MOVE_KEYS).some((keys) =>
-        (keys as readonly string[]).includes(event.code),
-      )
-      if (!button && !isMovement) return
-      event.preventDefault()
-
-      pressedKeys.delete(event.code)
-      if (isMovement) computeLeftStick()
-
-      const heldByMouse = Array.from(mouseButtons).some((code) => MOUSE_BUTTON_TO_CONTROL[code] === button)
-      if (button && !heldByKeyboard(button) && !heldByMouse) setButton(button, false, 'keys')
-    }
-
-    function onBlur() {
-      releaseMouse()
-      releaseKeyboard()
+      if (!practice && !mouseLocked()) releaseAll()
     }
 
     function onVisibilityChange() {
-      if (document.visibilityState === 'hidden') onBlur()
+      if (document.hidden) releaseAll()
     }
 
+    sampleCamera.current = sampleMouse
     window.addEventListener('keydown', onKeyDown)
     window.addEventListener('keyup', onKeyUp)
     document.addEventListener('mousemove', onMouseMove)
     document.addEventListener('mousedown', onMouseDown)
     document.addEventListener('mouseup', onMouseUp)
     document.addEventListener('contextmenu', onContextMenu)
+    document.addEventListener('focusin', onFocusIn)
     document.addEventListener('pointerlockchange', onPointerLockChange)
-    window.addEventListener('blur', onBlur)
+    window.addEventListener('blur', releaseAll)
     document.addEventListener('visibilitychange', onVisibilityChange)
 
     return () => {
-      releaseMouse()
-      releaseKeyboard()
+      sampleCamera.current = null
+      releaseAll()
       window.removeEventListener('keydown', onKeyDown)
       window.removeEventListener('keyup', onKeyUp)
       document.removeEventListener('mousemove', onMouseMove)
       document.removeEventListener('mousedown', onMouseDown)
       document.removeEventListener('mouseup', onMouseUp)
       document.removeEventListener('contextmenu', onContextMenu)
+      document.removeEventListener('focusin', onFocusIn)
       document.removeEventListener('pointerlockchange', onPointerLockChange)
-      window.removeEventListener('blur', onBlur)
+      window.removeEventListener('blur', releaseAll)
       document.removeEventListener('visibilitychange', onVisibilityChange)
     }
-  }, [enabled, practiceSurface])
+  }, [enabled, mode, epoch, practice, surface])
+
+  return sampleCamera
 }

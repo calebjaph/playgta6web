@@ -20,7 +20,7 @@ export function SiteHeader({
 }) {
   return (
     <header className="flex min-h-[88px] flex-wrap items-center justify-between gap-4 border-b border-cream/15 py-4">
-      <a href="#inicio" className="group flex items-center gap-3" aria-label="Vice City, inicio">
+      <a href="#inicio" className="group flex items-center gap-3" aria-label="Costa Roja, inicio">
         <span className="grid size-11 -skew-x-6 place-items-center bg-cream font-display text-3xl font-black leading-none text-ink shadow-[5px_5px_0_#fe5b9b] transition-transform group-hover:-translate-y-0.5">
           VI
         </span>
@@ -29,18 +29,18 @@ export function SiteHeader({
             Vice City
           </span>
           <span className="mt-1.5 font-sans text-[7px] font-bold uppercase tracking-[0.3em] text-pink">
-            Private lobby · Costa Roja
+            Costa Roja · Sala de GTA 6
           </span>
         </span>
       </a>
 
       <nav className="hidden items-center gap-8 font-sans text-[10px] font-bold uppercase tracking-[0.16em] text-cream/70 lg:flex" aria-label="Navegación principal">
-        <a href="#sala" className="transition-colors hover:text-sun">Sala</a>
+        <a href="#sala" className="transition-colors hover:text-sun">Directo</a>
         <a href="#cola" className="transition-colors hover:text-sun">Cola</a>
-        <a href="#mapa" className="transition-colors hover:text-sun">Mapa</a>
+        <a href="#mapa" className="transition-colors hover:text-sun">Mapa de Leonida</a>
         <a href="#como-funciona" className="transition-colors hover:text-sun">Cómo funciona</a>
         {(!user || user.role === 'PLAYER') && (
-          <button type="button" className="uppercase transition-colors hover:text-sun" onClick={onPriority}>Pase prioritario</button>
+          <button type="button" className="uppercase transition-colors hover:text-sun" onClick={onPriority}>Ver pases</button>
         )}
         {user?.role === 'ADMIN' && (
           <a href="/admin" className="text-turquoise transition-colors hover:text-cream">Admin</a>
@@ -62,7 +62,7 @@ export function SiteHeader({
                 {user.username}
               </span>
               <span className="block font-sans text-[0.5rem] font-bold uppercase tracking-[0.18em] text-cream/45">
-                {user.role === 'ADMIN' ? 'Admin · control' : 'Player · turno'}
+                {user.role === 'ADMIN' ? 'Administración' : user.role === 'VIEWER' ? 'Espectador' : 'Jugador'}
               </span>
             </span>
           </div>

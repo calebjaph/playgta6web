@@ -1,59 +1,63 @@
 import type { InputButton } from './types'
 
-/**
- * Mapa físico -> botón de PlayStation.
- * Nota: J y Espacio comparten ✕ para que el jugador elija.
- */
-export const KEY_TO_BUTTON: Record<string, InputButton> = {
-  Space: 'cross',
-  KeyJ: 'cross',
-  KeyK: 'circle',
-  KeyL: 'square',
-  KeyI: 'triangle',
-  KeyQ: 'l1',
-  KeyE: 'r1',
-  KeyU: 'l2',
-  KeyO: 'r2',
-  ShiftLeft: 'l3',
-  ShiftRight: 'l3',
-  KeyF: 'r3',
+export type ControlMode = 'onFoot' | 'vehicle'
+
+export const MODE_LABEL: Record<ControlMode, string> = {
+  onFoot: 'A pie',
+  vehicle: 'Vehículo',
+}
+
+export const SWITCH_MODE_KEY = 'KeyB'
+
+const commonButtons: Record<string, InputButton> = {
+  KeyF: 'triangle',
+  KeyC: 'r3',
+  KeyV: 'touchpad',
+  KeyM: 'touchpad',
   ArrowUp: 'up',
   ArrowDown: 'down',
   ArrowLeft: 'left',
   ArrowRight: 'right',
-  Enter: 'options',
-  KeyP: 'ps',
-  KeyT: 'touchpad',
-  KeyG: 'share',
+  Enter: 'cross',
+  Backspace: 'circle',
+  Escape: 'options',
+  KeyP: 'options',
+  Home: 'ps',
+  End: 'share',
 }
 
-export const MOUSE_BUTTON_TO_CONTROL: Record<number, InputButton> = {
-  0: 'r2',
-  2: 'l2',
+export const KEY_TO_BUTTON: Record<ControlMode, Record<string, InputButton>> = {
+  onFoot: {
+    ...commonButtons,
+    ShiftLeft: 'cross',
+    ShiftRight: 'cross',
+    Space: 'square',
+    KeyR: 'circle',
+    KeyQ: 'r1',
+    KeyE: 'right',
+    Tab: 'l1',
+    KeyZ: 'l1',
+    KeyX: 'l3',
+  },
+  vehicle: {
+    ...commonButtons,
+    KeyW: 'r2',
+    KeyS: 'l2',
+    Space: 'r1',
+    KeyE: 'l3',
+    KeyQ: 'left',
+    KeyH: 'right',
+    KeyX: 'cross',
+    KeyR: 'square',
+  },
+}
+
+export const MOUSE_BUTTON_TO_CONTROL: Record<ControlMode, Record<number, InputButton>> = {
+  onFoot: { 0: 'r2', 2: 'l2' },
+  vehicle: { 0: 'l1' },
 }
 
 export const MOVE_KEYS = {
-  up: ['KeyW'],
-  down: ['KeyS'],
-  left: ['KeyA'],
-  right: ['KeyD'],
+  onFoot: { left: 'KeyA', up: 'KeyW', down: 'KeyS', right: 'KeyD' },
+  vehicle: { left: 'KeyA', right: 'KeyD' },
 } as const
-
-export const CONTROL_HELP: Array<{ keys: string; action: string }> = [
-  { keys: 'W A S D', action: 'Stick izquierdo · mover' },
-  { keys: 'Ratón', action: 'Stick derecho · cámara (con captura)' },
-  { keys: 'Clic izq. / der.', action: 'R2 / L2 · gatillos' },
-  { keys: 'Espacio o J', action: '✕ Cruz · confirmar' },
-  { keys: 'K', action: '○ Círculo · volver' },
-  { keys: 'L', action: '□ Cuadrado · recargar' },
-  { keys: 'I', action: '△ Triángulo · entrar / salir' },
-  { keys: 'Q / E', action: 'L1 / R1 · hombros' },
-  { keys: 'U / O', action: 'L2 / R2 · gatillos digitales' },
-  { keys: 'Shift', action: 'L3 · correr' },
-  { keys: 'F', action: 'R3 · golpe / apuntar' },
-  { keys: 'Flechas', action: 'Cruceta · menús' },
-  { keys: 'Enter', action: 'Options · pausa' },
-  { keys: 'P / T / G', action: 'PS / Touchpad / Share' },
-]
-
-export const MOUSE_SENSITIVITY = 0.028

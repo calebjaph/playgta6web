@@ -49,13 +49,12 @@ export function PlayPanel({
             ? 'La cola está cerrada.'
             : !available
               ? 'La consola está desconectada.'
-              : admin ? 'Elige la duración de tu turno.' : 'Necesitas un pase prioritario para jugar.'
+              : admin ? 'Elige la duración de tu turno.' : 'Elige un pase para jugar por turnos.'
 
   return (
     <section className="panel-card p-5" aria-labelledby="play-heading">
-      <p className="font-sans text-[0.54rem] font-bold uppercase tracking-[0.18em] text-turquoise">Tu turno</p>
       <h2 id="play-heading" className="mt-1 font-display text-3xl font-black uppercase leading-none text-cream">
-        Conectar
+        Tu turno
       </h2>
       <p className="mt-3 text-sm text-cream/70">{label}</p>
       {mine?.status === 'queued' && (
@@ -87,7 +86,7 @@ export function PlayPanel({
               Usar pase · {state.approvedMinutes} min
             </GtaButton>
           ) : (
-            <GtaButton iconLeft={<Crown />} onClick={onPriority}>Pase prioritario</GtaButton>
+            <GtaButton iconLeft={<Crown />} onClick={onPriority}>Ver pases de juego</GtaButton>
           )}
         </div>
       )}

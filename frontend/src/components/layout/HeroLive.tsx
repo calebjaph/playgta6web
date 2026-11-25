@@ -18,7 +18,11 @@ export function HeroLive({ streamState, publicView }: { streamState: StreamState
         <h1 className="font-display text-[clamp(1.75rem,3vw,2.75rem)] font-black uppercase leading-none text-cream">
           GTA 6 en directo
         </h1>
-        {publicView && <p className="mt-1 text-sm text-cream/65">Mira la partida sin cuenta.</p>}
+        <p className="mt-2 max-w-2xl text-sm leading-relaxed text-cream/75">
+          {publicView
+            ? 'Sigue las partidas de Grand Theft Auto VI en PS5 sin cuenta y explora el mapa de Leonida mientras esperas tu turno.'
+            : 'Sigue las partidas de Grand Theft Auto VI en PS5 desde la sala y explora el mapa de Leonida.'}
+        </p>
       </div>
       <p
         role="status"

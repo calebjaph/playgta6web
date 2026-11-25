@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { ArrowLeft, ArrowRight, CarFront, Crosshair, Footprints, Gamepad2, Keyboard, Mouse, Navigation, X } from 'lucide-react'
 import { useGameInput } from '../../hooks/useGameInput'
 import { cn, focusRing } from '../../lib/cn'
-import { KEY_TO_BUTTON, MOUSE_BUTTON_TO_CONTROL, MOVE_KEYS } from '../../lib/inputMapping'
+import { KEY_TO_BUTTON, MOUSE_BUTTON_TO_CONTROL, MOVE_KEYS, type ControlMode } from '../../lib/inputMapping'
 import type { InputButton, InputMessage } from '../../lib/types'
 import { GtaButton } from '../ui/GtaButton'
 
@@ -13,48 +13,67 @@ const controlName: Record<Control, string> = {
   cross: '✕ Cruz', circle: '○ Círculo', square: '□ Cuadrado', triangle: '△ Triángulo',
   l1: 'L1', r1: 'R1', l2: 'L2', r2: 'R2', l3: 'L3', r3: 'R3',
   up: 'Cruceta ↑', down: 'Cruceta ↓', left: 'Cruceta ←', right: 'Cruceta →',
-  options: 'Options', ps: 'PS', touchpad: 'Panel táctil', share: 'Compartir',
+  options: 'Options', ps: 'PS', touchpad: 'Panel táctil', share: 'Crear',
 }
 
 const keyName: Record<string, string> = {
   Space: 'Espacio', Enter: 'Enter', ShiftLeft: 'Shift', ShiftRight: 'Shift',
+  Backspace: 'Retroceso', Escape: 'Esc', Home: 'Inicio', End: 'Fin',
   ArrowUp: '↑', ArrowDown: '↓', ArrowLeft: '←', ArrowRight: '→',
 }
 
-function keysFor(control: Control): string[] {
+function keysFor(control: Control, mode: ControlMode): string[] {
   if (control === 'leftStick') {
-    return [...MOVE_KEYS.up, ...MOVE_KEYS.left, ...MOVE_KEYS.down, ...MOVE_KEYS.right]
-      .map((code) => code.replace('Key', ''))
+    return Object.values(MOVE_KEYS[mode]).map((code) => code.replace('Key', ''))
   }
   if (control === 'rightStick') return ['Ratón']
-  const keys = Object.entries(KEY_TO_BUTTON)
+  const keys = Object.entries(KEY_TO_BUTTON[mode])
     .filter(([, button]) => button === control)
     .map(([code]) => keyName[code] ?? code.replace('Key', ''))
-  if (MOUSE_BUTTON_TO_CONTROL[0] === control) keys.unshift('Clic izq.')
-  if (MOUSE_BUTTON_TO_CONTROL[2] === control) keys.unshift('Clic der.')
+  if (MOUSE_BUTTON_TO_CONTROL[mode][0] === control) keys.unshift('Clic izq.')
+  if (MOUSE_BUTTON_TO_CONTROL[mode][2] === control) keys.unshift('Clic der.')
   return [...new Set(keys)]
 }
 
 const steps = [
   {
     title: 'A pie', icon: Footprints, prompt: 'Muévete por el área de práctica',
-    description: 'Mantén presionado W, A, S o D para mover el stick izquierdo.',
-    controls: ['leftStick', 'l3', 'cross', 'square', 'triangle'],
+    mode: 'onFoot',
+    description: 'Prueba WASD para moverte y Shift para correr. Durante el turno, B cambia entre A pie y Vehículo.',
+    controls: [
+      ['leftStick', 'Moverse'], ['cross', 'Correr o confirmar'], ['square', 'Saltar o trepar'],
+      ['triangle', 'Entrar al vehículo'], ['l3', 'Sigilo'], ['right', 'Interactuar'],
+    ],
   },
   {
     title: 'Cámara', icon: Crosshair, prompt: 'Mueve la mira',
-    description: 'Mueve el ratón dentro del área. Durante un turno, usa «Capturar ratón». Pulsa Esc para liberarlo.',
-    controls: ['rightStick', 'l2', 'r2', 'r3'],
+    mode: 'onFoot',
+    description: 'Durante un turno, haz clic en el vídeo para capturar el ratón. Esc lo libera y Alt+Enter cambia la pantalla completa.',
+    controls: [
+      ['rightStick', 'Mirar'], ['l2', 'Apuntar'], ['r2', 'Disparar'], ['circle', 'Recargar o volver'],
+      ['r1', 'Cubrirse'], ['l1', 'Rueda de armas (mantener)'], ['r3', 'Mirar atrás'],
+    ],
   },
   {
     title: 'Vehículo', icon: CarFront, prompt: 'Practica con el coche',
-    description: 'Gira con A y D. Para este ejercicio, O o clic izquierdo acelera, y U o clic derecho frena.',
-    controls: ['leftStick', 'r2', 'l2', 'triangle'],
+    mode: 'vehicle',
+    description: 'Después de entrar con F, pulsa B para activar Vehículo. Aquí puedes probar W para acelerar, S para frenar o retroceder y Espacio para el freno de mano.',
+    controls: [
+      ['leftStick', 'Girar'], ['r2', 'Acelerar'], ['l2', 'Frenar o retroceder'], ['r1', 'Freno de mano'],
+      ['triangle', 'Entrar o salir'], ['l3', 'Bocina'], ['left', 'Radio'], ['right', 'Luces'],
+      ['rightStick', 'Mirar'], ['r3', 'Mirar atrás'], ['cross', 'Agacharse o confirmar'], ['square', 'Cambiar arma'],
+      ['l1', 'Arma del vehículo'],
+    ],
   },
   {
     title: 'Atajos', icon: Keyboard, prompt: 'Prueba los botones de la PS5',
-    description: 'Pulsa una tecla para ver qué botón recibe la consola.',
-    controls: ['options', 'circle', 'up', 'left', 'down', 'right', 'l1', 'r1', 'ps', 'touchpad', 'share'],
+    mode: 'onFoot',
+    description: 'Pulsa V para cambiar la vista o mantén M para abrir el menú de interacción. P pausa el juego con el ratón capturado.',
+    controls: [
+      ['options', 'Pausa'], ['touchpad', 'Vista o menú de interacción'], ['up', 'Teléfono'],
+      ['down', 'Cruceta abajo'], ['left', 'Cruceta izquierda'], ['right', 'Cruceta derecha'],
+      ['ps', 'Inicio de PlayStation'], ['share', 'Crear'],
+    ],
   },
 ] as const
 
@@ -132,7 +151,7 @@ export function ControlGuide({ open, yourTurn, onClose }: { open: boolean; yourT
     }
   }
 
-  useGameInput({ enabled: open && practicing, onInput: receive, practiceSurface: surface })
+  useGameInput({ enabled: open && practicing, mode: step.mode, onInput: receive, surface, practice: true })
 
   useEffect(() => {
     if (!open || !practicing || (chapter !== 0 && chapter !== 2)) return
@@ -143,14 +162,19 @@ export function ControlGuide({ open, yourTurn, onClose }: { open: boolean; yourT
       previous = now
       const stick = leftStick.current
       const controls = held.current
+      const throttle = Number(controls.has('r2')) - Number(controls.has('l2'))
+      const walkingSpeed = controls.has('cross') ? 52 : 30
       const speed = chapter === 2
-        ? { x: stick.x * 22, y: controls.has('r2') && !controls.has('l2') ? -30 : 0 }
-        : { x: stick.x * 34, y: stick.y * 34 }
+        ? { x: stick.x * 22, y: controls.has('r1') ? 0 : -throttle * 30 }
+        : { x: stick.x * walkingSpeed, y: stick.y * walkingSpeed }
       if (speed.x || speed.y) {
-        setPosition((point) => ({
-          x: withinBoard(point.x + speed.x * dt),
-          y: chapter === 2 && point.y <= 8 && speed.y < 0 ? 92 : withinBoard(point.y + speed.y * dt),
-        }))
+        setPosition((point) => {
+          const y = point.y + speed.y * dt
+          return {
+            x: withinBoard(point.x + speed.x * dt),
+            y: chapter === 2 ? 8 + ((y - 8 + 84) % 84) : withinBoard(y),
+          }
+        })
       }
       frame = window.requestAnimationFrame(stepFrame)
     }
@@ -178,7 +202,7 @@ export function ControlGuide({ open, yourTurn, onClose }: { open: boolean; yourT
             Guía de controles
           </h2>
           <p className="mt-2 flex items-center gap-2 text-xs text-cream/70">
-            <Keyboard className="size-4" aria-hidden="true" /> Teclado y ratón
+            <Keyboard className="size-4" aria-hidden="true" /> Teclado y ratón · estilo GTA V en PC
           </p>
         </div>
         <button
@@ -262,7 +286,7 @@ export function ControlGuide({ open, yourTurn, onClose }: { open: boolean; yourT
         <section aria-label="Controles de este paso" className="min-w-0 border-t border-cream/15 pt-4 md:border-l md:border-t-0 md:pl-5 md:pt-0">
           <h3 className="font-display text-xl font-bold uppercase text-sun">Qué recibe la PS5</h3>
           <ul className="mt-2 grid grid-cols-1 gap-2 min-[400px]:grid-cols-2">
-            {step.controls.map((control) => (
+            {step.controls.map(([control, action]) => (
               <li
                 key={control}
                 className={cn(
@@ -270,9 +294,10 @@ export function ControlGuide({ open, yourTurn, onClose }: { open: boolean; yourT
                   activeControls.has(control) ? 'border-turquoise/65 bg-turquoise/10' : 'border-cream/15 bg-ink/45',
                 )}
               >
-                <p className="text-sm font-bold text-cream">{controlName[control]}</p>
+                <p className="text-sm font-bold text-cream">{action}</p>
+                <p className="text-xs text-cream/65">{controlName[control]}</p>
                 <div className="mt-1.5 flex flex-wrap gap-1">
-                  {keysFor(control).map((key) => (
+                  {keysFor(control, step.mode).map((key) => (
                     <kbd key={key} className="border border-cream/20 bg-ink px-1.5 py-0.5 font-mono text-[0.68rem] text-turquoise">
                       {key}
                     </kbd>

@@ -21,6 +21,12 @@ npm start
 
 Abre `http://localhost:8080`. Para desarrollo, deja `npm start` en una terminal y ejecuta `npm run dev` en otra: Vite reenvía `/api` al puerto del panel. En producción sirve `npm start` detrás de un proxy HTTPS; WebRTC exige contexto seguro.
 
+## SEO de la portada
+
+Define `VITE_SITE_URL` con el origen HTTPS público al compilar. Por ejemplo, ejecuta `VITE_SITE_URL=https://costa-roja.example npm run build` desde `frontend` o `VITE_SITE_URL=https://costa-roja.example docker compose build frontend` desde la raíz. Guarda el origen real en la configuración del despliegue.
+
+La portada compilada permite la indexación. Con el dominio configurado, se generan la URL canónica, la vista previa social y `sitemap.xml`. El servidor de desarrollo de Vite conserva la directiva `noindex`. Nginx y el servidor Node envían `X-Robots-Tag: noindex, nofollow` en las rutas de administración.
+
 ## Cuentas y autenticación
 
 Hay dos fuentes admitidas, siempre **del lado del servidor**:
@@ -66,7 +72,11 @@ El login y el registro añaden la cuenta al final de la cola. ADMIN también ent
 - `PSRP_WHEP_URL`: endpoint privado que acepta la oferta SDP y devuelve la respuesta. `PSRP_INPUT_WS`: WebSocket privado de mando. `PSRP_ROOM_ID` y `PSRP_TOKEN`: sala y credencial opcional.
 - El navegador negocia sólo `recvonly` de audio/vídeo. Los mensajes de mando viajan al WebSocket desde Node, nunca directamente desde el navegador.
 - El servidor valida el plazo antes de reenviar cada lote y neutraliza el mando si no recibe actividad durante 1,8 s o si cambia el epoch del turno.
-- Teclado: WASD sticks, ratón cámara con Pointer Lock, `Espacio/J` ✕, `K` ○, `L` □, `I` △, `Q/E` L1/R1, `U/O` L2/R2, `Shift` L3, `F` R3, flechas cruceta, `Enter` Options, `P/T/G` PS/Touchpad/Share. `Esc` libera el ratón.
+- Los controles de teclado y ratón siguen el estilo de GTA V en PC y se traducen a los botones clásicos de PlayStation. Durante tu turno, haz clic sobre el vídeo o usa «Capturar ratón» para mover la cámara con el stick derecho.
+- El icono de pantalla completa amplía el reproductor. Con el área de juego enfocada, también puedes usar `Alt+Enter`. `Esc` libera el ratón o sale de pantalla completa.
+- A pie, `WASD` mueve el stick izquierdo, `Shift` envía ✕, `Espacio` envía □, `R` envía ○, `Q` envía R1, `E` envía cruceta derecha, `X` envía L3 y `Tab` con el ratón capturado o `Z` envía L1. Los clics izquierdo y derecho envían R2 y L2.
+- En el modo Vehículo, `A/D` gira, `W/S` envía R2/L2, `Espacio` envía R1 para el freno de mano y `E` envía L3 para la bocina. Tras entrar o salir con `F` (△), pulsa `B` o el selector para cambiar el modo.
+- En ambos modos, `V/M` envía panel táctil, `C` envía R3, las flechas envían la cruceta, `Enter` confirma (✕), `Retroceso` vuelve (○) y `P` envía Options. `Esc` libera el ratón cuando está capturado y envía Options cuando el vídeo está enfocado y el ratón ya está libre.
 
 ## Variables
 

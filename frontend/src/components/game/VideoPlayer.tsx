@@ -3,10 +3,12 @@ import {
   useEffect,
   useRef,
   useState,
+  type RefObject,
 } from 'react'
 import { RefreshCw, Volume2, VolumeX } from 'lucide-react'
 import { getIceServers, isDemoMode } from '../../lib/config'
 import { cn, focusRing } from '../../lib/cn'
+import type { ControlMode } from '../../lib/inputMapping'
 import type { StreamState, StreamStats } from '../../lib/types'
 import { GtaButton } from '../ui/GtaButton'
 import { useTurnInput } from '../../hooks/useTurnInput'
@@ -18,6 +20,9 @@ export interface VideoPlayerProps {
   /** El usuario tiene el turno y el canal de mando operativo. */
   isMyTurn?: boolean
   inputSuspended?: boolean
+  controlMode: ControlMode
+  controlSurface: RefObject<HTMLElement | null>
+  onToggleControlMode: () => void
   /** Cambia en cada turno; sirve para liberar la captura del puntero al rotar. */
   turnEpoch?: number
   /** Fuerza demo (true) o conexión real (false). Por defecto usa la configuración. */
@@ -58,6 +63,9 @@ export function VideoPlayer({
   title,
   isMyTurn = false,
   inputSuspended = false,
+  controlMode,
+  controlSurface,
+  onToggleControlMode,
   turnEpoch = 0,
   demo,
   openLink = null,
@@ -67,7 +75,6 @@ export function VideoPlayer({
   className,
 }: VideoPlayerProps) {
   const demoMode = demo ?? isDemoMode
-  const containerRef = useRef<HTMLDivElement>(null)
   const videoRef = useRef<HTMLVideoElement>(null)
   const [streamState, setStreamState] = useState<StreamState>('connecting')
   const [attempt, setAttempt] = useState(0)
@@ -78,10 +85,17 @@ export function VideoPlayer({
   const [hasAudio, setHasAudio] = useState(false)
   const [playBlocked, setPlayBlocked] = useState(false)
 
-  // Captura condicional: sólo el dueño del turno, con el stream en vivo,
-  // engancha teclado/ratón y los reenvía al panel. Espectadores nunca capturan.
+  // Sólo el dueño del turno puede enviar entradas por el canal de mando.
   const padSink = useRef<((body: string) => void) | null>(null)
-  useTurnInput(turnEpoch, Boolean(isMyTurn && !inputSuspended && openLink && streamState === 'live'), padSink)
+  useTurnInput({
+    epoch: turnEpoch,
+    enabled: !demoMode && isMyTurn && Boolean(openLink) && streamState === 'live',
+    suspended: inputSuspended,
+    mode: controlMode,
+    onToggleMode: onToggleControlMode,
+    surface: controlSurface,
+    sink: padSink,
+  })
 
   const stateCb = useRef(onStateChange)
   stateCb.current = onStateChange
@@ -92,16 +106,6 @@ export function VideoPlayer({
     setStreamState(next)
     stateCb.current?.(next)
   }, [])
-
-  // Al perder el turno o cambiar el epoch, suelta el puntero para que un
-  // espectador no siga enviando movimiento de cámara aunque la ventana tenga foco.
-  useEffect(() => {
-    if (isMyTurn) return
-    const surface = containerRef.current?.closest('.game-screen')
-    if (surface && document.pointerLockElement && surface.contains(document.pointerLockElement)) {
-      document.exitPointerLock()
-    }
-  }, [isMyTurn, turnEpoch])
 
   const reportStats = useCallback((stats: StreamStats) => {
     statsCb.current?.(stats)
@@ -460,7 +464,6 @@ export function VideoPlayer({
 
   return (
     <div
-      ref={containerRef}
       className={cn('relative h-full w-full overflow-hidden bg-ink', className)}
       data-stream-state={streamState}
     >
