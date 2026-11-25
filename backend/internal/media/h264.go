@@ -25,14 +25,14 @@ func Prepare(paramSets, annexB []byte) []byte {
 	return out
 }
 
-// ParameterSets reports whether this sample is SPS/PPS (and returns it) so
-// the pipeline can cache it for the next IDR.
+// ParameterSets extracts SPS/PPS even when a sample also contains a picture.
 func ParameterSets(annexB []byte) (sets []byte, only bool) {
 	nals := split(annexB)
 	if len(nals) == 0 {
 		return nil, false
 	}
 	var buf []byte
+	only = true
 	for _, n := range nals {
 		t := nalType(n)
 		if t == 7 || t == 8 {
@@ -40,9 +40,32 @@ func ParameterSets(annexB []byte) (sets []byte, only bool) {
 			buf = append(buf, n...)
 			continue
 		}
-		return buf, false
+		only = false
 	}
-	return buf, len(buf) > 0
+	return buf, only && len(buf) > 0
+}
+
+// A console can send SPS and PPS in separate callbacks. Retain the other
+// type so the next keyframe is decodable by peers joining mid-turn.
+func cacheParameterSets(previous, update []byte) []byte {
+	var out []byte
+	old, fresh := split(previous), split(update)
+	for _, kind := range []byte{7, 8} {
+		source := old
+		for _, nal := range fresh {
+			if nalType(nal) == kind {
+				source = fresh
+				break
+			}
+		}
+		for _, nal := range source {
+			if nalType(nal) == kind {
+				out = append(out, start4...)
+				out = append(out, nal...)
+			}
+		}
+	}
+	return out
 }
 
 func isIDR(annexB []byte) bool {

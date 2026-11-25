@@ -6,14 +6,12 @@ import type { QueueKind, TurnState } from '../../lib/types'
 export function PlayPanel({
   state,
   admin,
-  notice,
   onJoin,
   onLeave,
   onPriority,
 }: {
   state: TurnState
   admin: boolean
-  notice: string
   onJoin: (deviceId: string, durationMin: number, queue?: QueueKind) => Promise<void>
   onLeave: () => Promise<void>
   onPriority: () => void
@@ -101,9 +99,9 @@ export function PlayPanel({
       {!mine && !deviceId && (
         <p className="mt-3 text-xs text-cream/50">Un admin tiene que registrarla con el PIN de Remote Play.</p>
       )}
-      {(error || notice) && (
+      {error && (
         <p className="mt-3 border border-pink/40 bg-pink/10 px-3 py-2 text-sm text-pink-bright" role="status">
-          {error || notice}
+          {error}
         </p>
       )}
     </section>

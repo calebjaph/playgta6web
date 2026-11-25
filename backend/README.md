@@ -2,6 +2,8 @@
 
 Un proceso Go reparte una PS5 entre varias personas. Hay una sola sesión activa. El reloj lo lleva el servidor.
 
+Cualquier visitante de la sala puede ver y oír la partida en directo. El mando requiere el ticket del jugador. Si el navegador se suspende o cambia de red, el jugador puede volver durante el tiempo restante de su turno. Para liberar la consola antes cuando un jugador se desconecte, configura `RECONNECT_GRACE_SEC` con el número de segundos de espera.
+
 ## Arranque con Docker
 
 Desde la raíz del repositorio:

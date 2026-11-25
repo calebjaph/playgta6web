@@ -24,3 +24,19 @@ func TestPreparePrependsParameterSetsToIDR(t *testing.T) {
 		t.Fatalf("sets %x only %v", sets, only)
 	}
 }
+
+func TestLateJoinHeadersFromMixedAndSeparateSamples(t *testing.T) {
+	sps := []byte{0, 0, 0, 1, 0x67, 0x42}
+	pps := []byte{0, 0, 0, 1, 0x68, 0xce}
+	idr := []byte{0, 0, 0, 1, 0x65, 0x88}
+	first := append([]byte{0, 0, 1, 0x09, 0x10}, sps...)
+	headers, only := ParameterSets(append(first, idr...))
+	if only || !bytes.Equal(headers, sps) {
+		t.Fatalf("mixed picture headers %x", headers)
+	}
+	params := cacheParameterSets(headers, pps)
+	want := append(append(append([]byte{}, sps...), pps...), idr...)
+	if got := Prepare(params, idr); !bytes.Equal(got, want) {
+		t.Fatalf("late join IDR %x", got)
+	}
+}

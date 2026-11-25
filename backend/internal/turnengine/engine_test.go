@@ -315,3 +315,28 @@ func kinds(ev []Effect, kind string) []Effect {
 	}
 	return out
 }
+
+func TestPersistentTurnResumesUntilOriginalDeadline(t *testing.T) {
+	s := newState()
+	s.Params.ReconnectGrace = 0
+	now := time.Date(2026, 11, 24, 12, 0, 0, 0, time.UTC)
+	user := uuid.New()
+	turn, _, _ := s.Enqueue(now, user, "ada", "player", uuid.New(), 10, Quota{})
+	_, _, _ = s.Claim(now, user, turn.ID)
+	_, _ = s.NoteStreaming(now, turn.ID)
+	s.NoteDisconnected(now.Add(time.Minute), turn.ID)
+	back := now.Add(7 * time.Minute)
+	s.Tick(back)
+	if _, err := s.NoteStreaming(back, turn.ID); err != nil {
+		t.Fatal(err)
+	}
+	got := s.byID(turn.ID)
+	if got.Status != StatusActive || got.DisconnectedAt != nil || !got.EndsAt.Equal(now.Add(10*time.Minute)) {
+		t.Fatalf("resumed turn %+v", got)
+	}
+	s.NoteDisconnected(back, turn.ID)
+	s.Tick(*got.EndsAt)
+	if got.Status != StatusFinished || got.EndReason != ReasonTimeUp {
+		t.Fatalf("turn continued past deadline %+v", got)
+	}
+}

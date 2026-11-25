@@ -34,6 +34,7 @@ import (
 	"github.com/go-chi/chi/v5/middleware"
 	"github.com/go-chi/cors"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/pion/webrtc/v4"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
@@ -175,6 +176,7 @@ func (a *App) Handler() http.Handler {
 		r.Post("/admin/users", a.createUser)
 		r.Get("/events", a.events)
 		r.Get("/sessions/{id}/signal", a.signal)
+		r.Get("/turns/{id}/watch", a.watch)
 	})
 	return r
 }
@@ -223,6 +225,7 @@ func (a *App) lobby(w http.ResponseWriter, r *http.Request) {
 	}
 	body := queueJSON(snap)
 	body["registrationEnabled"] = a.Cfg.RegistrationEnabled
+	body["publicStream"] = true
 	body["bootstrap"] = users == 0
 	devs := make([]map[string]any, 0, len(list))
 	for _, d := range list {
@@ -756,6 +759,22 @@ func (a *App) openSession(ctx context.Context, sessionID, turnID, userID uuid.UU
 	a.settingsMu.RLock()
 	quality := a.quality
 	a.settingsMu.RUnlock()
+	// A turn can end while the device wakes. Keep its row live until Open has
+	// registered the stream so a concurrent end always finds it to close.
+	tx, err := a.Pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	var liveID uuid.UUID
+	err = tx.QueryRow(ctx, `SELECT id FROM turns WHERE id=$1 AND session_id=$2
+		AND status IN ('connecting','active') FOR SHARE`, turnID, sessionID).Scan(&liveID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return turnengine.NewError(turnengine.CodeNotYourTurn)
+	}
+	if err != nil {
+		return err
+	}
 	_, err = a.Media.Open(ctx, sessionID, turnID, userID, host, creds, media.ProfileFor(quality))
 	return err
 }
@@ -1091,7 +1110,30 @@ func (a *App) signal(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer conn.Close(websocket.StatusNormalClosure, "")
-	_ = sess.HandleSignal(r.Context(), conn)
+	_ = sess.HandleSignal(r.Context(), conn, true)
+}
+
+func (a *App) watch(w http.ResponseWriter, r *http.Request) {
+	if !a.limit.allow("watch:"+clientIP(r), 60, time.Minute) {
+		writeAPI(w, http.StatusTooManyRequests, turnengine.CodeRateLimited)
+		return
+	}
+	id, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		writeAPI(w, http.StatusBadRequest, "INVALID")
+		return
+	}
+	sess, ok := a.Media.LiveTurn(id)
+	if !ok {
+		writeAPI(w, http.StatusNotFound, turnengine.CodeNotFound)
+		return
+	}
+	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{OriginPatterns: []string{originHost(a.Cfg.Origin)}})
+	if err != nil {
+		return
+	}
+	defer conn.Close(websocket.StatusNormalClosure, "")
+	_ = sess.HandleSignal(r.Context(), conn, false)
 }
 
 func (a *App) turnAction(w http.ResponseWriter, r *http.Request, fn func(uuid.UUID) error) {

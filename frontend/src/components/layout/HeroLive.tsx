@@ -2,6 +2,7 @@ import { cn } from '../../lib/cn'
 import type { StreamState } from '../../lib/types'
 
 const signalStatus = {
+  idle: { label: 'Sin partida', color: 'text-cream/65' },
   connecting: { label: 'Conectando', color: 'text-sun' },
   reconnecting: { label: 'Reconectando', color: 'text-sun' },
   live: { label: 'En directo', color: 'text-turquoise' },

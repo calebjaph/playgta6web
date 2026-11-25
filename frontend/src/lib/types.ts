@@ -85,7 +85,7 @@ export interface TurnState {
   expiredId: string | null
   /** El registro abierto está disponible en este servidor. */
   registrationOpen: boolean
-  /** Alguien sin sesión puede ver el WHEP público. */
+  /** Los visitantes pueden ver el turno en directo sin iniciar sesión. */
   publicStream: boolean
   deviceId: string | null
   devices: ConsoleDevice[]
@@ -127,7 +127,7 @@ export interface QueueTurn {
   claimDeadline?: string
 }
 
-export type StreamState = 'connecting' | 'live' | 'reconnecting' | 'error'
+export type StreamState = 'idle' | 'connecting' | 'live' | 'reconnecting' | 'error'
 
 export interface StreamStats {
   fps: number

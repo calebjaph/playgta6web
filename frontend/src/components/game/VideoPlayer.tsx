@@ -5,18 +5,16 @@ import {
   useState,
 } from 'react'
 import { RefreshCw, Volume2, VolumeX } from 'lucide-react'
-import { streamUrl, publicStreamUrl, getIceServers, isDemoMode } from '../../lib/config'
+import { getIceServers, isDemoMode } from '../../lib/config'
 import { cn, focusRing } from '../../lib/cn'
 import type { StreamState, StreamStats } from '../../lib/types'
 import { GtaButton } from '../ui/GtaButton'
 import { useTurnInput } from '../../hooks/useTurnInput'
+import type { PlayLink } from '../../hooks/usePlaySession'
 import { DemoSignal } from './DemoSignal'
-
-const MAX_RETRIES = 3
 
 export interface VideoPlayerProps {
   title?: string
-  token?: string
   /** El usuario tiene el turno y el canal de mando operativo. */
   isMyTurn?: boolean
   inputSuspended?: boolean
@@ -24,15 +22,21 @@ export interface VideoPlayerProps {
   turnEpoch?: number
   /** Fuerza demo (true) o conexión real (false). Por defecto usa la configuración. */
   demo?: boolean
-  /** Usa el endpoint WHEP público, sin requerir sesión. */
-  publicView?: boolean
-  /** Señal del backend Go. Sin URL, el reproductor espera a que el turno se reclame. */
-  signalUrl?: string | null
-  iceServers?: RTCIceServer[]
+  openLink?: ((signal: AbortSignal) => Promise<PlayLink>) | null
   onStateChange?: (state: StreamState) => void
   onStats?: (stats: StreamStats) => void
   onExit?: () => void
   className?: string
+}
+
+interface SignalMessage {
+  type: string
+  state?: string
+  sdp?: string
+  candidate?: RTCIceCandidateInit
+  iceServers?: RTCIceServer[]
+  message?: string
+  reason?: string
 }
 
 type VideoInboundStats = RTCStats & {
@@ -52,31 +56,23 @@ type PairStats = RTCStats & {
 
 export function VideoPlayer({
   title,
-  token,
   isMyTurn = false,
   inputSuspended = false,
   turnEpoch = 0,
   demo,
-  publicView = false,
-  signalUrl = null,
-  iceServers,
+  openLink = null,
   onStateChange,
   onStats,
   onExit,
   className,
 }: VideoPlayerProps) {
   const demoMode = demo ?? isDemoMode
-  const endpoint = publicView ? publicStreamUrl : streamUrl
-  // Si el vídeo es público no hace falta mandar el token: mantiene la misma
-  // sesión WHEP al iniciar sesión o registrarse y evita cortes visuales.
-  const authToken = publicView ? undefined : token
-
   const containerRef = useRef<HTMLDivElement>(null)
   const videoRef = useRef<HTMLVideoElement>(null)
   const [streamState, setStreamState] = useState<StreamState>('connecting')
   const [attempt, setAttempt] = useState(0)
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
-  const [errorCode, setErrorCode] = useState('WHEP_ERROR')
+  const [errorCode, setErrorCode] = useState('SIGNAL')
   const [generation, setGeneration] = useState(0)
   const [muted, setMuted] = useState(true)
   const [hasAudio, setHasAudio] = useState(false)
@@ -85,7 +81,7 @@ export function VideoPlayer({
   // Captura condicional: sólo el dueño del turno, con el stream en vivo,
   // engancha teclado/ratón y los reenvía al panel. Espectadores nunca capturan.
   const padSink = useRef<((body: string) => void) | null>(null)
-  useTurnInput(turnEpoch, Boolean(isMyTurn && !inputSuspended && signalUrl && streamState === 'live'), padSink)
+  useTurnInput(turnEpoch, Boolean(isMyTurn && !inputSuspended && openLink && streamState === 'live'), padSink)
 
   const stateCb = useRef(onStateChange)
   stateCb.current = onStateChange
@@ -162,136 +158,82 @@ export function VideoPlayer({
     }
   }, [demoMode, generation, emitState, reportStats])
 
-  // ── WebRTC / WHEP ─────────────────────────────────────────────────────
   useEffect(() => {
     if (demoMode) return
-
+    if (!openLink) {
+      emitState('idle')
+      return
+    }
+    if (typeof RTCPeerConnection === 'undefined') {
+      setErrorMessage('Este navegador no soporta WebRTC.')
+      setErrorCode('NO_WEBRTC')
+      emitState('error')
+      return
+    }
+    const getLink = openLink
     let cancelled = false
     let attempts = 0
-    let failing = false
     let pc: RTCPeerConnection | null = null
-    let activeFetch: AbortController | null = null
+    let socket: WebSocket | null = null
+    let active: AbortController | null = null
     let statsTimer = 0
     let retryTimer = 0
     let recoverTimer = 0
     let connectGuard = 0
-    let whepLocation: string | null = null
-    let signalSocket: WebSocket | null = null
     let lastBytes = 0
-    let lastBytesAt = performance.now()
+    let lastBytesAt = 0
     let lastFrames = 0
-    let lastFramesAt = performance.now()
+    let lastFramesAt = 0
 
-    setAttempt(0)
-    setHasAudio(false)
-    setMuted(true)
-    setPlayBlocked(false)
-
-    function stopStats() {
-      if (statsTimer) {
-        window.clearInterval(statsTimer)
-        statsTimer = 0
-      }
-    }
-
-    function clearGuards() {
-      if (recoverTimer) {
-        window.clearTimeout(recoverTimer)
-        recoverTimer = 0
-      }
-      if (connectGuard) {
-        window.clearTimeout(connectGuard)
-        connectGuard = 0
-      }
-    }
-
-    function deleteResource(location: string) {
-      const base = endpoint ?? window.location.href
-      let url: string
-      try {
-        const resource = new URL(location, base)
-        if (resource.origin !== window.location.origin) return
-        url = resource.href
-      } catch {
-        return
-      }
-      void fetch(url, {
-        method: 'DELETE',
-        keepalive: true,
-        headers: authToken ? { Authorization: `Bearer ${authToken}` } : undefined,
-      }).catch(() => {
-        /* el servidor puede no soportar DELETE; no es fatal */
-      })
-    }
-
-    function releaseConnection(removeResource = true) {
-      activeFetch?.abort()
-      activeFetch = null
+    function releaseConnection() {
+      active?.abort()
+      active = null
       padSink.current = null
-      if (signalSocket) {
-        signalSocket.onmessage = null
-        signalSocket.onerror = null
-        signalSocket.close()
-        signalSocket = null
+      window.clearInterval(statsTimer)
+      window.clearTimeout(connectGuard)
+      window.clearTimeout(recoverTimer)
+      window.clearTimeout(retryTimer)
+      retryTimer = 0
+      if (socket) {
+        socket.onmessage = null
+        socket.onerror = null
+        socket.onclose = null
+        socket.close()
+        socket = null
       }
-      stopStats()
-      clearGuards()
-
-      if (pc) {
-        pc.ontrack = null
-        pc.onconnectionstatechange = null
-        pc.onicecandidate = null
-        try {
-          pc.close()
-        } catch {
-          /* noop */
-        }
-        pc = null
-      }
-
+      const oldPeer = pc
+      pc = null
+      oldPeer?.close()
       if (videoRef.current) videoRef.current.srcObject = null
-
-      if (removeResource && whepLocation) {
-        deleteResource(whepLocation)
-        whepLocation = null
-      }
     }
 
-    function fail(message: string, code: string) {
-      if (cancelled || failing) return
-      failing = true
+    function fail(message: string, code: string, retry = true) {
+      releaseConnection()
       setErrorMessage(message)
       setErrorCode(code)
-      releaseConnection()
-
-      if (attempts < MAX_RETRIES) {
-        attempts += 1
-        setAttempt(attempts)
-        emitState('reconnecting')
-        const delay = 800 * 2 ** (attempts - 1)
-        retryTimer = window.setTimeout(() => {
-          if (cancelled) return
-          failing = false
-          void connect(true)
-        }, delay)
-      } else {
+      if (!retry) {
         emitState('error')
+        return
       }
+      attempts++
+      setAttempt(attempts)
+      emitState('reconnecting')
+      retryTimer = window.setTimeout(connect, Math.min(800 * 2 ** Math.min(attempts - 1, 4), 10_000))
     }
 
     function startStats(connection: RTCPeerConnection) {
-      stopStats()
+      window.clearInterval(statsTimer)
       lastBytes = 0
       lastBytesAt = performance.now()
       lastFrames = 0
       lastFramesAt = performance.now()
 
       statsTimer = window.setInterval(() => {
-        if (cancelled || connection.connectionState !== 'connected') return
+        if (pc !== connection || connection.connectionState !== 'connected') return
         void connection
           .getStats()
           .then((report) => {
-            if (cancelled) return
+            if (pc !== connection) return
             let videoStats: VideoInboundStats | undefined
             let rtt: number | null = null
             let fallbackRtt: number | null = null
@@ -341,13 +283,7 @@ export function VideoPlayer({
       }, 2000)
     }
 
-    async function openSignal() {
-      if (typeof RTCPeerConnection === 'undefined') {
-        setErrorMessage('Este navegador no soporta WebRTC.')
-        setErrorCode('NO_WEBRTC')
-        emitState('error')
-        return
-      }
+    async function negotiate(ws: WebSocket, owner: boolean, iceServers: RTCIceServer[] | undefined, signal: AbortSignal) {
       const connection = new RTCPeerConnection({
         iceServers: iceServers?.length ? iceServers : getIceServers(),
         bundlePolicy: 'max-bundle',
@@ -355,103 +291,141 @@ export function VideoPlayer({
       pc = connection
       connection.addTransceiver('video', { direction: 'recvonly' })
       connection.addTransceiver('audio', { direction: 'recvonly' })
-      const input = connection.createDataChannel('input', { ordered: false, maxRetransmits: 0 })
-      connection.createDataChannel('control')
-      input.onopen = () => {
-        padSink.current = (body) => {
-          if (input.readyState === 'open') input.send(body)
+      if (owner) {
+        const input = connection.createDataChannel('input', { ordered: false, maxRetransmits: 0 })
+        connection.createDataChannel('control')
+        input.onopen = () => {
+          if (signal.aborted) return
+          padSink.current = (body) => {
+            if (input.readyState === 'open') input.send(body)
+          }
+        }
+        input.onclose = () => {
+          if (!signal.aborted) fail('Se perdió el canal del mando.', 'INPUT')
         }
       }
-      input.onclose = () => {
-        padSink.current = null
-      }
       const playback = new MediaStream()
-      connection.ontrack = (event) => {
-        if (cancelled) return
-        playback.addTrack(event.track)
-        if (event.track.kind === 'audio') setHasAudio(true)
+      connection.ontrack = ({ track }) => {
+        if (signal.aborted) return
+        playback.addTrack(track)
+        if (track.kind === 'audio') setHasAudio(true)
         const video = videoRef.current
         if (!video) return
         if (video.srcObject !== playback) video.srcObject = playback
-        video.muted = true
-        setMuted(true)
-        void video.play().catch(() => setPlayBlocked(true))
+        void video.play().catch(() => {
+          if (!signal.aborted && video.paused) setPlayBlocked(true)
+        })
       }
       connection.onconnectionstatechange = () => {
-        if (cancelled || pc !== connection) return
-        if (connection.connectionState === 'connected') emitState('live')
-        if (connection.connectionState === 'failed') {
-          setErrorMessage('La sesión WebRTC no llegó a conectarse.')
-          setErrorCode('ICE_FAILED')
-          emitState('error')
+        if (signal.aborted) return
+        if (connection.connectionState === 'connected') {
+          window.clearTimeout(connectGuard)
+          window.clearTimeout(recoverTimer)
+          attempts = 0
+          emitState('live')
+        } else if (connection.connectionState === 'disconnected') {
+          emitState('reconnecting')
+          window.clearTimeout(recoverTimer)
+          recoverTimer = window.setTimeout(() => {
+            if (connection.connectionState === 'disconnected') fail('Se interrumpió la red.', 'ICE')
+          }, 4_000)
+        } else if (connection.connectionState === 'failed') {
+          fail('Se perdió la conexión de vídeo.', 'ICE')
         }
       }
-      const socket = new WebSocket(signalUrl!)
-      signalSocket = socket
-      socket.onmessage = (event) => {
-        const message = JSON.parse(String(event.data)) as {
-          type: string
-          sdp?: string
-          state?: string
-          candidate?: RTCIceCandidateInit
-          message?: string
-        }
-        if (message.type === 'answer' && message.sdp) {
-          void connection.setRemoteDescription({ type: 'answer', sdp: message.sdp })
-        } else if (message.type === 'candidate' && message.candidate) {
-          void connection.addIceCandidate(message.candidate)
-        } else if (message.type === 'error') {
-          setErrorMessage(message.message ?? 'La señal rechazó la oferta.')
-          emitState('error')
-        } else if (message.type === 'state' && message.state === 'ended') {
-          setErrorMessage('La sesión de la consola terminó.')
-          emitState('error')
-        }
+      const localCandidates: RTCIceCandidate[] = []
+      let offered = false
+      const sendCandidate = (candidate: RTCIceCandidate) =>
+        ws.send(JSON.stringify({ type: 'candidate', candidate: candidate.toJSON() }))
+      connection.onicecandidate = ({ candidate }) => {
+        if (!candidate || signal.aborted || ws.readyState !== WebSocket.OPEN) return
+        if (offered) sendCandidate(candidate)
+        else localCandidates.push(candidate)
       }
-      connection.onicecandidate = (event) => {
-        if (!event.candidate || socket.readyState !== WebSocket.OPEN) return
-        socket.send(JSON.stringify({
-          type: 'candidate',
-          candidate: event.candidate.toJSON(),
-        }))
-      }
-      await new Promise<void>((resolve, reject) => {
-        socket.onopen = () => resolve()
-        socket.onerror = () => reject(new Error('No se pudo abrir la señal del turno.'))
-      })
       const offer = await connection.createOffer()
+      if (signal.aborted) return
       await connection.setLocalDescription(offer)
-      socket.send(JSON.stringify({ type: 'offer', sdp: offer.sdp }))
+      if (signal.aborted) return
+      ws.send(JSON.stringify({ type: 'offer', sdp: offer.sdp }))
+      offered = true
+      localCandidates.forEach(sendCandidate)
       startStats(connection)
     }
 
-    async function connect(isRetry: boolean) {
+    async function connect() {
       if (cancelled) return
       releaseConnection()
+      const controller = new AbortController()
+      active = controller
+      const { signal } = controller
       setPlayBlocked(false)
-      emitState(isRetry ? 'reconnecting' : 'connecting')
-
-      if (!signalUrl) return
+      setHasAudio(false)
+      emitState(attempts ? 'reconnecting' : 'connecting')
+      connectGuard = window.setTimeout(() => fail('La conexión tardó demasiado.', 'TIMEOUT'), 18_000)
       try {
-        await openSignal()
+        const link = await getLink(signal)
+        if (signal.aborted) return
+        const ws = new WebSocket(link.url)
+        socket = ws
+        ws.onclose = () => fail('Se cerró la conexión con la sala.', 'SIGNAL')
+        ws.onerror = () => fail('No se pudo abrir la señal.', 'SIGNAL')
+        let messages = Promise.resolve()
+        const remoteCandidates: RTCIceCandidateInit[] = []
+        ws.onmessage = (event) => {
+          // Process SDP and ICE in order, including candidates sent before the answer.
+          messages = messages.then(async () => {
+            if (signal.aborted) return
+            const msg = JSON.parse(String(event.data)) as SignalMessage
+            if (msg.type === 'state' && msg.state === 'connecting' && !pc) {
+              await negotiate(ws, link.owner, msg.iceServers, signal)
+            } else if (msg.type === 'answer' && msg.sdp && pc) {
+              const connection = pc
+              await connection.setRemoteDescription({ type: 'answer', sdp: msg.sdp })
+              for (const candidate of remoteCandidates.splice(0)) await connection.addIceCandidate(candidate)
+            } else if (msg.type === 'candidate' && msg.candidate) {
+              if (pc?.remoteDescription) await pc.addIceCandidate(msg.candidate)
+              else remoteCandidates.push(msg.candidate)
+            } else if (msg.type === 'error') {
+              fail(msg.message ?? 'La sala rechazó la señal.', 'SIGNAL')
+            } else if (msg.type === 'state' && msg.state === 'ended') {
+              const replaced = msg.reason === 'replaced'
+              fail(replaced ? 'El mando está abierto en otra pantalla.' : 'La sesión de la consola terminó.',
+                'ENDED', msg.reason === 'source_lost')
+            }
+          }).catch(() => {
+            if (!signal.aborted) fail('No se pudo negociar la conexión.', 'SIGNAL')
+          })
+        }
       } catch (cause) {
-        if (cancelled) return
-        const raw = cause instanceof Error ? cause.message : 'No se pudo abrir la señal.'
-        fail(raw, 'SIGNAL')
+        if (!signal.aborted) fail(cause instanceof Error ? cause.message : 'No se pudo abrir la señal.', 'SIGNAL')
       }
     }
 
+    function resume() {
+      if (document.visibilityState === 'hidden') return
+      if (retryTimer) {
+        void connect()
+      } else if (pc?.connectionState === 'connected') {
+        const video = videoRef.current
+        if (video?.paused) void video.play().catch(() => setPlayBlocked(true))
+      }
+    }
 
+    setAttempt(0)
+    setMuted(true)
     setErrorMessage(null)
-    void connect(false)
-
+    void Promise.resolve().then(connect)
+    document.addEventListener('visibilitychange', resume)
+    window.addEventListener('pageshow', resume)
+    window.addEventListener('online', resume)
     return () => {
       cancelled = true
-      if (retryTimer) window.clearTimeout(retryTimer)
+      document.removeEventListener('visibilitychange', resume)
+      window.removeEventListener('pageshow', resume)
+      window.removeEventListener('online', resume)
       releaseConnection()
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [demoMode, endpoint, generation, authToken, emitState, reportStats, signalUrl, iceServers])
+  }, [demoMode, generation, emitState, reportStats, openLink])
 
   async function toggleSound() {
     const video = videoRef.current
@@ -482,15 +456,7 @@ export function VideoPlayer({
     }
   }
 
-  const endpointHost = endpoint
-    ? (() => {
-        try {
-          return new URL(endpoint, window.location.href).host
-        } catch {
-          return endpoint
-        }
-      })()
-    : 'sin endpoint'
+  const endpointHost = window.location.host
 
   return (
     <div
@@ -537,6 +503,12 @@ export function VideoPlayer({
           <GtaButton onClick={() => void resumePlayback()} iconLeft={<RefreshCw />}>
             Reanudar señal
           </GtaButton>
+        </div>
+      )}
+
+      {streamState === 'idle' && (
+        <div className="absolute inset-0 grid place-items-center bg-ink p-4 text-center text-cream/70" role="status">
+          La transmisión comenzará cuando alguien juegue.
         </div>
       )}
 
@@ -671,7 +643,7 @@ function ReconnectingOverlay({
           </p>
           <div className="mt-4 flex items-center justify-between gap-3 font-mono text-[0.7rem] uppercase tracking-[0.14em] text-cream/60">
             <span>
-              Reintento {Math.max(attempt, 1)} / {MAX_RETRIES}
+              Reintento {Math.max(attempt, 1)}
             </span>
           </div>
           <div
@@ -751,7 +723,7 @@ function ErrorOverlay({
                 </>
               )}
               <dt className="text-cream/55">Protocolo</dt>
-              <dd className="text-cream/70">WHEP · SDP · WebRTC</dd>
+              <dd className="text-cream/70">WebSocket · SDP · WebRTC</dd>
             </dl>
           </details>
         </div>

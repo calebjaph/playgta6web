@@ -109,7 +109,7 @@ func Load() (Config, error) {
 	c.TurnDurationsMin = durs
 	c.ClaimTimeout = time.Duration(envInt("CLAIM_TIMEOUT_SEC", 60)) * time.Second
 	c.ConnectTimeout = time.Duration(envInt("CONNECT_TIMEOUT_SEC", 45)) * time.Second
-	c.ReconnectGrace = time.Duration(envInt("RECONNECT_GRACE_SEC", 30)) * time.Second
+	c.ReconnectGrace = time.Duration(envInt("RECONNECT_GRACE_SEC", 0)) * time.Second
 	c.MaxExtensions = envInt("MAX_EXTENSIONS", 1)
 	c.MaxTurnsPerDay = envInt("MAX_TURNS_PER_DAY", 0)
 	c.Cooldown = time.Duration(envInt("COOLDOWN_MIN", 0)) * time.Minute

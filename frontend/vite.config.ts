@@ -10,7 +10,7 @@ const https = process.env.HTTPS === '1' || process.env.HTTPS === 'true'
 
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '')
-  const proxy = { '/api': `http://127.0.0.1:${env.PANEL_PORT || 8080}` }
+  const proxy = { '/api': { target: `http://127.0.0.1:${env.PANEL_PORT || 8080}`, ws: true } }
   return {
     plugins: [react(), ...(https ? [basicSsl()] : [])],
     server: {

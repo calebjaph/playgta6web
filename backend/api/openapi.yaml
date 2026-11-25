@@ -81,7 +81,7 @@ paths:
       summary: Public room snapshot for the browser lobby
       responses:
         "200":
-          description: queue fields plus registrationEnabled, bootstrap and devices
+          description: queue fields plus publicStream, registrationEnabled, bootstrap and devices
   /api/v1/me:
     get:
       summary: Current user, role read from the database
@@ -163,12 +163,21 @@ paths:
         "204": { description: cancelled }
   /api/v1/turns/{id}/claim:
     post:
-      summary: Claim a ready turn
+      summary: Claim a ready turn or get a fresh owner signalling ticket for the same turn
       parameters:
         - $ref: "#/components/parameters/id"
       responses:
         "200":
           description: sessionId, wsTicket, iceServers
+  /api/v1/turns/{id}/watch:
+    get:
+      summary: Public read-only WebSocket for the live turn's audio and video
+      security: []
+      parameters:
+        - $ref: "#/components/parameters/id"
+      responses:
+        "101": { description: WebRTC signalling for one spectator }
+        "404": { description: This turn is not streaming }
   /api/v1/turns/{id}/extend:
     post:
       summary: Player extension, +10 minutes, once, empty queue
@@ -447,6 +456,7 @@ components:
         {type:answer,sdp} from the server.
         {type:candidate,candidate} either way.
         {type:state,state:connecting|streaming|ended,reason} from the server.
+        The connecting state includes iceServers when configured.
         {type:error,code,message} from the server.
     Event:
       type: object

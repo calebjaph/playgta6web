@@ -32,6 +32,8 @@ export function PlayerHud({
     ? { label: 'Sincronizando sala', tone: 'text-coral', dot: 'bg-coral' }
     : streamState === 'error'
       ? { label: 'Señal no disponible', tone: 'text-coral', dot: 'bg-coral' }
+      : streamState === 'idle'
+        ? { label: 'Esperando partida', tone: 'text-sun', dot: 'bg-sun' }
       : streamState !== 'live'
         ? { label: 'Conectando señal', tone: 'text-sun', dot: 'bg-sun' }
         : !authenticated

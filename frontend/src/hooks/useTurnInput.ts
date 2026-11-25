@@ -29,11 +29,24 @@ export function useTurnInput(
       for (const message of batch) pad.apply(message)
       sink.current?.(pad.snapshot())
     }, 33)
-    return () => {
-      window.clearInterval(timer)
+    function release() {
       pending.current = []
       pad.release()
       sink.current?.(pad.snapshot())
+    }
+    function onVisibilityChange() {
+      if (document.hidden) release()
+    }
+    // Background tabs can suspend the 33 ms timer before it sends key-up.
+    window.addEventListener('blur', release)
+    window.addEventListener('pagehide', release)
+    document.addEventListener('visibilitychange', onVisibilityChange)
+    return () => {
+      window.clearInterval(timer)
+      window.removeEventListener('blur', release)
+      window.removeEventListener('pagehide', release)
+      document.removeEventListener('visibilitychange', onVisibilityChange)
+      release()
       if (document.pointerLockElement) document.exitPointerLock()
     }
   }, [enabled, epoch, sink])

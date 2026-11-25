@@ -31,7 +31,7 @@ import type { AuthUser, StreamState, StreamStats } from './lib/types'
 const gutter = 'mx-auto w-full max-w-[1650px] px-[clamp(20px,5.5vw,94px)]'
 
 function Room({ user }: { user: AuthUser | null }) {
-  const { logout, clearSession } = useAuth()
+  const { logout, renewSession } = useAuth()
   const {
     state,
     connected,
@@ -42,7 +42,7 @@ function Room({ user }: { user: AuthUser | null }) {
     refresh,
     showExpired,
     expiredId,
-  } = useTurn(user?.token, clearSession)
+  } = useTurn(user?.token, renewSession)
   const play = usePlaySession(user?.token, state)
   const [streamState, setStreamState] = useState<StreamState>('connecting')
   const [stats, setStats] = useState<StreamStats | null>(null)
@@ -165,13 +165,10 @@ function Room({ user }: { user: AuthUser | null }) {
             <div className="game-screen relative aspect-video w-full">
               <VideoPlayer
                 title="GTA 6"
-                token={user?.token}
-                publicView={false}
                 isMyTurn={hasControl}
                 inputSuspended={guideOpen}
                 turnEpoch={state?.epoch ?? 0}
-                signalUrl={play.link?.url}
-                iceServers={play.link?.ice}
+                openLink={play.openLink}
                 onStateChange={setStreamState}
                 onStats={setStats}
               />
@@ -299,7 +296,6 @@ function Room({ user }: { user: AuthUser | null }) {
               <PlayPanel
                 state={state}
                 admin={user.role === 'ADMIN'}
-                notice={play.notice}
                 onJoin={async (id, minutes, queue) => {
                   await play.join(id, minutes, queue)
                   refresh()
@@ -422,5 +418,5 @@ export default function App() {
   if (/^\/admin(\/.*)?$/.test(window.location.pathname)) {
     return <AdminShell user={user} />
   }
-  return <Room user={user} />
+  return <Room key={user?.id ?? 'public'} user={user} />
 }

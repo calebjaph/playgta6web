@@ -13,7 +13,7 @@ const FRESH_MS = 3_000
  * la cuenta atrás entre sondeos y usa la marca de tiempo ANTERIOR a la petición
  * para ponerse del lado conservador: nunca concede más tiempo del que queda.
  */
-export function useTurn(token: string | undefined, onUnauthorized: () => void) {
+export function useTurn(token: string | undefined, onUnauthorized: (token: string) => Promise<void>) {
   const [sample, setSample] = useState<{ state: TurnState; at: number } | null>(null)
   const [now, setNow] = useState(() => performance.now())
   const [connected, setConnected] = useState(false)
@@ -23,9 +23,6 @@ export function useTurn(token: string | undefined, onUnauthorized: () => void) {
     const controller = new AbortController()
     let pending = false
     const publicView = !token
-
-    setSample(null)
-    setConnected(false)
 
     async function poll() {
       if (pending || controller.signal.aborted) return
@@ -53,7 +50,7 @@ export function useTurn(token: string | undefined, onUnauthorized: () => void) {
       } catch (error) {
         if (controller.signal.aborted) return
         setConnected(false)
-        if (!publicView && error instanceof ApiError && error.status === 401) onUnauthorized()
+        if (token && error instanceof ApiError && error.status === 401) await onUnauthorized(token)
       } finally {
         pending = false
       }
@@ -63,12 +60,19 @@ export function useTurn(token: string | undefined, onUnauthorized: () => void) {
     void poll()
     const pollTimer = window.setInterval(() => void poll(), POLL_MS)
     const hudTimer = window.setInterval(() => setNow(performance.now()), 1_000)
+    function resume() {
+      if (document.visibilityState !== 'hidden') void poll()
+    }
+    document.addEventListener('visibilitychange', resume)
+    window.addEventListener('online', resume)
 
     return () => {
       controller.abort()
       pollRef.current = null
       window.clearInterval(pollTimer)
       window.clearInterval(hudTimer)
+      document.removeEventListener('visibilitychange', resume)
+      window.removeEventListener('online', resume)
     }
   }, [token, onUnauthorized])
 

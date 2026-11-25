@@ -12,6 +12,7 @@ export interface LobbyPayload {
   mine?: QueueTurn | null
   registrationEnabled?: boolean
   bootstrap?: boolean
+  publicStream?: boolean
   devices?: TurnState['devices']
 }
 
@@ -56,7 +57,7 @@ export function toTurnState(payload: LobbyPayload, previous?: TurnState | null):
     expiredMs: 0,
     expiredId: null,
     registrationOpen: payload.registrationEnabled ?? previous?.registrationOpen ?? false,
-    publicStream: false,
+    publicStream: payload.publicStream ?? false,
     deviceId: payload.devices?.[0]?.id ?? payload.mine?.deviceId ?? current?.deviceId ?? previous?.deviceId ?? null,
     devices: payload.devices ?? previous?.devices ?? [],
     durationsMin: durations,

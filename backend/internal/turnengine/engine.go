@@ -255,7 +255,7 @@ func (s *State) NoteStreaming(now time.Time, turnID uuid.UUID) ([]Effect, error)
 		return nil, code(CodeNotYourTurn)
 	}
 	if t.Status == StatusActive {
-		return nil, nil
+		return s.NoteReconnected(now, turnID)
 	}
 	t.Status = StatusActive
 	start := now
@@ -286,7 +286,7 @@ func (s *State) NoteReconnected(now time.Time, turnID uuid.UUID) ([]Effect, erro
 	if t.DisconnectedAt == nil {
 		return nil, nil
 	}
-	if now.Sub(*t.DisconnectedAt) > s.Params.ReconnectGrace {
+	if s.Params.ReconnectGrace > 0 && now.Sub(*t.DisconnectedAt) > s.Params.ReconnectGrace {
 		ev := s.terminate(t, now, StatusDisconnectedTimeout, ReasonDisconnected)
 		ev = append(ev, s.promote(now)...)
 		s.noteIdle(now)
@@ -504,7 +504,7 @@ func (s *State) tickActive(t *Turn, now time.Time) []Effect {
 	if t.EndsAt != nil && !now.Before(*t.EndsAt) {
 		return s.terminate(t, now, StatusFinished, ReasonTimeUp)
 	}
-	if t.DisconnectedAt != nil && now.Sub(*t.DisconnectedAt) > s.Params.ReconnectGrace {
+	if t.DisconnectedAt != nil && s.Params.ReconnectGrace > 0 && now.Sub(*t.DisconnectedAt) > s.Params.ReconnectGrace {
 		return s.terminate(t, now, StatusDisconnectedTimeout, ReasonDisconnected)
 	}
 	if t.EndsAt == nil {
