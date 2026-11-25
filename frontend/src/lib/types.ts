@@ -77,6 +77,7 @@ export interface TurnState {
   phase: TurnPhase
   remainingMs: number
   openingRemainingMs: number
+  openingAt: string | null
   openingVideoUrl: string | null
   turnMs: number
   epoch: number

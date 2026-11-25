@@ -1,5 +1,5 @@
 import { cn } from '../../lib/cn'
-import { formatClock } from '../../lib/format'
+import { formatOpeningClock } from '../../lib/format'
 import type { StreamState } from '../../lib/types'
 
 const signalStatus = {
@@ -17,16 +17,11 @@ interface HeroLiveProps {
 }
 
 function OpeningTimer({ remainingMs }: { remainingMs: number }) {
-  const seconds = Math.ceil(remainingMs / 1_000)
-  const days = Math.floor(seconds / 86_400)
-  const hours = Math.floor(seconds / 3_600) % 24
-  const clock = `${String(hours).padStart(2, '0')}:${formatClock((seconds % 3_600) * 1_000)}`
-
   return (
     <div className="mt-3 inline-flex flex-wrap items-center gap-x-2.5 gap-y-1 border border-sun/35 bg-ink/60 px-2.5 py-1.5 text-xs">
       <span id="opening-timer-label" className="font-semibold text-cream">Apertura de Costa Roja</span>
       <span role="timer" aria-labelledby="opening-timer-label" className="font-bold tabular-nums text-sun">
-        {days > 0 && `${days} ${days === 1 ? 'día' : 'días'} · `}{clock}
+        {formatOpeningClock(remainingMs)}
       </span>
     </div>
   )

@@ -50,12 +50,17 @@ export async function request<T>(
     token,
     body,
     signal,
-  }: { method?: string; token?: string; body?: object; signal?: AbortSignal } = {},
+    timeoutMs = 8_000,
+  }: { method?: string; token?: string; body?: object; signal?: AbortSignal; timeoutMs?: number } = {},
 ): Promise<T> {
   const verb = method ?? (body ? 'POST' : 'GET')
-  let response: Response
+  const controller = new AbortController()
+  const abort = () => controller.abort()
+  if (signal?.aborted) abort()
+  else signal?.addEventListener('abort', abort, { once: true })
+  const timeout = window.setTimeout(abort, timeoutMs)
   try {
-    response = await fetch(`/api/v1/${path.replace(/^\//, '')}`, {
+    const response = await fetch(`/api/v1/${path.replace(/^\//, '')}`, {
       method: verb,
       credentials: 'include',
       headers: {
@@ -63,18 +68,22 @@ export async function request<T>(
         ...(body ? { 'Content-Type': 'application/json' } : {}),
       },
       body: body ? JSON.stringify(body) : undefined,
-      signal: signal ?? AbortSignal.timeout(8000),
+      signal: controller.signal,
     })
+    if (!response.ok) {
+      const result = await response.json().catch(() => null) as { code?: string; message?: string } | null
+      const code = result?.code ?? ''
+      throw new ApiError(COPY[code] ?? result?.message ?? `El servidor respondió HTTP ${response.status}.`, response.status, code)
+    }
+    return response.status === 204 ? undefined as T : await response.json()
   } catch (cause) {
-    if (cause instanceof DOMException && cause.name === 'AbortError') {
+    if (cause instanceof ApiError) throw cause
+    if (controller.signal.aborted) {
       throw new ApiError('El servidor tardó demasiado en responder.', 0)
     }
     throw new ApiError('No se pudo conectar con el backend.', 0)
+  } finally {
+    window.clearTimeout(timeout)
+    signal?.removeEventListener('abort', abort)
   }
-  if (!response.ok) {
-    const result = await response.json().catch(() => null) as { code?: string; message?: string } | null
-    const code = result?.code ?? ''
-    throw new ApiError(COPY[code] ?? result?.message ?? `El servidor respondió HTTP ${response.status}.`, response.status, code)
-  }
-  return response.status === 204 ? undefined as T : response.json()
 }

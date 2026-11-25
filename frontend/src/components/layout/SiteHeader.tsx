@@ -19,16 +19,22 @@ export function SiteHeader({
   onPriority: () => void
 }) {
   return (
-    <header className="flex min-h-[88px] flex-wrap items-center justify-between gap-4 border-b border-cream/15 py-4">
+    <header className="flex min-h-[68px] flex-wrap items-center justify-between gap-3 border-b border-cream/15 py-3 sm:min-h-[88px] sm:gap-4 sm:py-4">
       <a href="#inicio" className="group flex items-center gap-3" aria-label="Costa Roja, inicio">
         <span className="grid size-11 -skew-x-6 place-items-center bg-cream font-display text-3xl font-black leading-none text-ink shadow-[5px_5px_0_#fe5b9b] transition-transform group-hover:-translate-y-0.5">
           VI
         </span>
         <span className="flex flex-col">
-          <span className="font-display text-[27px] font-black uppercase leading-[0.8] tracking-[0.055em] text-cream">
+          <span className="font-display text-[27px] font-black uppercase leading-[0.8] tracking-[0.055em] text-cream sm:hidden">
+            Costa Roja
+          </span>
+          <span className="hidden font-display text-[27px] font-black uppercase leading-[0.8] tracking-[0.055em] text-cream sm:block">
             Vice City
           </span>
-          <span className="mt-1.5 font-sans text-[7px] font-bold uppercase tracking-[0.3em] text-pink">
+          <span className="mt-1.5 font-sans text-[7px] font-bold uppercase tracking-[0.3em] text-pink sm:hidden">
+            Sala de GTA 6
+          </span>
+          <span className="mt-1.5 hidden font-sans text-[7px] font-bold uppercase tracking-[0.3em] text-pink sm:block">
             Costa Roja · Sala de GTA 6
           </span>
         </span>
@@ -80,13 +86,13 @@ export function SiteHeader({
           <button
             type="button"
             onClick={() => onAccess('login')}
-            className={['h-10 items-center gap-2 border border-cream/70 bg-cream px-4 font-sans text-[0.62rem] font-bold uppercase tracking-[0.12em] text-ink transition-transform hover:-translate-y-0.5', registrationOpen ? 'hidden sm:inline-flex' : 'inline-flex'].join(' ')}
+            className="inline-flex h-11 items-center gap-2 border border-cream/70 bg-cream px-3 font-sans text-[0.68rem] font-bold uppercase tracking-[0.12em] text-ink transition-transform hover:-translate-y-0.5 sm:h-10 sm:px-4 sm:text-[0.62rem]"
           >
             <LogIn className="size-3.5" aria-hidden="true" />
             Entrar
           </button>
           {(registrationOpen || bootstrap) && (
-            <GtaButton size="sm" onClick={() => onAccess('register')} iconLeft={<UserPlus />}>
+            <GtaButton size="sm" className={bootstrap && !registrationOpen ? undefined : 'hidden sm:inline-flex'} onClick={() => onAccess('register')} iconLeft={<UserPlus />}>
               {registrationOpen ? 'Crear cuenta' : 'Crear admin'}
             </GtaButton>
           )}

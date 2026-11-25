@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Clock3, Eye, Gamepad2, LoaderCircle, Maximize2, Minimize2, Monitor, Smartphone, WifiOff } from 'lucide-react'
 import { AccessPanel, type AccessMode } from './components/auth/AccessPanel'
 import { ControlGuide } from './components/game/ControlGuide'
@@ -8,10 +8,12 @@ import { VideoPlayer } from './components/game/VideoPlayer'
 import { HeroLive } from './components/layout/HeroLive'
 import { HowItWorks } from './components/layout/HowItWorks'
 import { LeonidaMap } from './components/layout/LeonidaMap'
+import { MobileOffer } from './components/layout/MobileOffer'
 import { SiteFooter } from './components/layout/SiteFooter'
 import { SiteHeader } from './components/layout/SiteHeader'
 import { AdminShell } from './components/admin/AdminShell'
 import { AdminPanel } from './components/room/AdminPanel'
+import { CheckoutHandoff } from './components/room/CheckoutHandoff'
 import { EndOfTurnOverlay } from './components/room/EndOfTurnOverlay'
 import { FriendsPanel } from './components/room/FriendsPanel'
 import { NowPlayingBar } from './components/room/NowPlayingBar'
@@ -28,11 +30,13 @@ import { useAuth } from './lib/auth'
 import { cn, focusRing } from './lib/cn'
 import { formatClock, formatDollars } from './lib/format'
 import { INPUT_MODE_LABEL, MODE_LABEL, type ControlMode } from './lib/inputMapping'
-import type { AuthUser, PlayerInputMode, StreamState, StreamStats } from './lib/types'
+import { isInstagramBrowser, matchesPass, readPassIntent, writePassIntent, type PassIntent } from './lib/passIntent'
+import type { AuthUser, Payment, PaymentPlan, PlayerInputMode, QueueKind, StreamState, StreamStats } from './lib/types'
 
 
 const gutter = 'mx-auto w-full max-w-[1650px] px-[clamp(20px,5.5vw,94px)]'
 const touchPointerQuery = '(pointer: coarse)'
+const mobileLayoutQuery = '(max-width: 639px)'
 const inputChoices = [
   { mode: 'desktop', name: 'Computadora', icon: Monitor },
   { mode: 'touch', name: 'Móvil', icon: Smartphone },
@@ -57,9 +61,12 @@ function Room({ user }: { user: AuthUser | null }) {
   const [streamState, setStreamState] = useState<StreamState>('connecting')
   const showingOpeningVideo = Boolean(openingVideoUrl && streamState === 'idle')
   const [stats, setStats] = useState<StreamStats | null>(null)
-  const [accessMode, setAccessMode] = useState<AccessMode | null>(null)
-  const [chosenPlan, setChosenPlan] = useState<number | null>(null)
-  const [priorityOpen, setPriorityOpen] = useState(false)
+  const [passIntent, setPassIntent] = useState(readPassIntent)
+  const [accessMode, setAccessMode] = useState<AccessMode | null>(() => !user ? passIntent?.mode ?? null : null)
+  const [priorityOpen, setPriorityOpen] = useState(() => user?.role === 'PLAYER' && Boolean(passIntent))
+  const [payment, setPayment] = useState<Payment | null>(null)
+  const [browserIssue, setBrowserIssue] = useState(false)
+  const [mobileLayout, setMobileLayout] = useState(() => window.matchMedia(mobileLayoutQuery).matches)
   const [extensionTurnId, setExtensionTurnId] = useState<string | null>(null)
   const [guideOpen, setGuideOpen] = useState(false)
   const [dismissedInstructionsFor, setDismissedInstructionsFor] = useState<string | null>(null)
@@ -90,11 +97,21 @@ function Room({ user }: { user: AuthUser | null }) {
   const registrationOpen = Boolean(state?.registrationOpen)
   const bootstrap = Boolean(state?.bootstrap)
   const publicView = state?.publicStream !== false
-  const chosenPackage = state?.plans?.find(({ minutes }) => minutes === chosenPlan)
+  const chosenPackage = passIntent && state?.plans.find((plan) => matchesPass(plan, passIntent))
+  const entryPlan = state?.plans.reduce<PaymentPlan | undefined>((lowest, plan) =>
+    !lowest || plan.dollars < lowest.dollars || (plan.dollars === lowest.dollars && plan.minutes < lowest.minutes)
+      ? plan
+      : lowest, undefined)
   const deviceId = state?.deviceId
   const roomAvailable = Boolean(connected && deviceId && !state?.locked && state?.devices[0]?.status !== 'off')
   const mine = state?.mine
   const canUsePass = roomAvailable && (!mine || (mine.status === 'queued' && !mine.priority))
+  const mobileCheckout = mobileLayout && (!user || user.role === 'PLAYER')
+  const accessStep = !user && accessMode
+  const mobileStep = mobileCheckout && (priorityOpen ? 'payment' : accessStep ? 'access' : null)
+  const hasPass = payment?.status === 'pending' || payment?.status === 'approved' || Boolean(state?.approvedMinutes)
+  const showBrowserHelp = mobileCheckout && isInstagramBrowser() && (browserIssue || Boolean(screenError) || streamState === 'error')
+  const reportBrowserFailure = useCallback(() => setBrowserIssue(true), [])
 
   const ticker: { message: string; tone: TickerTone } = !connected
     ? { message: 'RECONECTANDO CON LA SALA DE COSTA ROJA', tone: 'offline' }
@@ -121,12 +138,19 @@ function Room({ user }: { user: AuthUser | null }) {
   }, [ownsTurn])
 
   useEffect(() => {
-    if (user) setAccessMode(null)
-  }, [user])
+    if (!mobileStep) return
+    const frame = window.requestAnimationFrame(() => {
+      const step = document.getElementById('compra')
+      step?.focus({ preventScroll: true })
+      step?.scrollIntoView({ block: 'start' })
+    })
+    return () => window.cancelAnimationFrame(frame)
+  }, [mobileStep])
 
-  useEffect(() => {
-    if (user?.role === 'PLAYER' && chosenPlan !== null) setPriorityOpen(true)
-  }, [user?.role, chosenPlan])
+  useLayoutEffect(() => {
+    if (!accessStep || mobileCheckout) return
+    document.querySelector<HTMLInputElement>('#access-form input[name="username"]')?.focus()
+  }, [accessStep, mobileCheckout])
 
   useEffect(() => {
     function updateCapture() {
@@ -145,11 +169,19 @@ function Room({ user }: { user: AuthUser | null }) {
 
   useEffect(() => {
     const pointer = window.matchMedia(touchPointerQuery)
+    const layout = window.matchMedia(mobileLayoutQuery)
     function updatePointer() {
       setCoarsePointer(pointer.matches)
     }
+    function updateLayout() {
+      setMobileLayout(layout.matches)
+    }
     pointer.addEventListener('change', updatePointer)
-    return () => pointer.removeEventListener('change', updatePointer)
+    layout.addEventListener('change', updateLayout)
+    return () => {
+      pointer.removeEventListener('change', updatePointer)
+      layout.removeEventListener('change', updateLayout)
+    }
   }, [])
 
   useEffect(() => {
@@ -175,12 +207,41 @@ function Room({ user }: { user: AuthUser | null }) {
     }
   }, [canPlay, inputMode, mouseCaptured])
 
-  function openAccess(mode: AccessMode = 'login') {
+  function updateIntent(intent: PassIntent | null) {
+    writePassIntent(intent)
+    setPassIntent(intent)
+  }
+
+  function changeAccess(mode: AccessMode) {
     setAccessMode(mode)
-    window.requestAnimationFrame(() => {
-      const form = document.getElementById('access-form')
-      form?.querySelector<HTMLInputElement>('input[name="username"]')?.focus()
-    })
+    if (passIntent && passIntent.mode !== mode) updateIntent({ ...passIntent, mode })
+  }
+
+  function openAccess(mode: AccessMode = 'login') {
+    setPriorityOpen(false)
+    changeAccess(mode)
+  }
+
+  function openPasses() {
+    setAccessMode(null)
+    setPriorityOpen(true)
+  }
+
+  function choosePass(plan: PaymentPlan) {
+    const mode = registrationOpen ? 'register' : 'login'
+    updateIntent({ ...plan, mode })
+    setPriorityOpen(false)
+    setAccessMode(mode)
+  }
+
+  async function joinTurn(id: string, minutes: number, queue?: QueueKind) {
+    await play.join(id, minutes, queue)
+    if (queue === 'priority') {
+      updateIntent(null)
+      setPriorityOpen(false)
+      if (mobileCheckout) document.getElementById('tu-turno')?.scrollIntoView({ block: 'start' })
+    }
+    refresh()
   }
 
   function toggleControlMode() {
@@ -225,6 +286,61 @@ function Room({ user }: { user: AuthUser | null }) {
 
   const fullscreenLabel = gameExpanded ? 'Salir de pantalla completa' : 'Pantalla completa'
 
+  const accessContent = accessStep && (
+    <>
+      {passIntent && (
+        <div className="grid gap-2 px-4 py-4">
+          {chosenPackage ? (
+            <>
+              <h2 className="font-display text-2xl font-black leading-none text-cream">
+                {accessMode === 'register' && registrationOpen ? 'Crea tu cuenta para continuar con tu pase' : 'Inicia sesión para continuar con tu pase'}
+              </h2>
+              <p className="text-sm font-bold text-sun">{chosenPackage.minutes} min de juego · US{formatDollars(chosenPackage.dollars)}</p>
+            </>
+          ) : (
+            <p className="text-sm text-sun" role="status">{state ? 'El pase o su precio cambió. Elige un pase con las condiciones actuales.' : 'Consultando las condiciones del pase…'}</p>
+          )}
+          <GtaButton variant="ghost" size="sm" className="justify-self-start" onClick={openPasses}>Cambiar pase</GtaButton>
+        </div>
+      )}
+      {(!passIntent || state || accessMode === 'login') && (
+        <AccessPanel
+          mode={accessMode === 'register' && !registrationOpen && !bootstrap ? 'login' : accessStep}
+          onModeChange={changeAccess}
+          registrationOpen={registrationOpen}
+          bootstrap={bootstrap}
+          compact={mobileCheckout}
+          onBrowserFailure={reportBrowserFailure}
+        />
+      )}
+      {showBrowserHelp && <div className="px-4 pb-4"><CheckoutHandoff intent={passIntent} browserIssue desktop={false} /></div>}
+    </>
+  )
+
+  const paymentPanel = (!user || user.role === 'PLAYER') && (
+    <PaymentPanel
+      key={user?.id ?? 'guest'}
+      user={user}
+      open={priorityOpen}
+      inline={mobileCheckout}
+      publicPlans={state?.plans ?? []}
+      initialPass={passIntent}
+      quote={roomAvailable ? state?.priorityEstimate ?? null : null}
+      roomClosed={connected && !roomAvailable}
+      queued={mine?.status === 'queued'}
+      onChoose={choosePass}
+      onClose={() => setPriorityOpen(false)}
+      onPaymentChange={setPayment}
+      onPlanSelected={(plan) => updateIntent({ ...plan, mode: 'login' })}
+      onBrowserFailure={reportBrowserFailure}
+      onReceiptSent={() => setBrowserIssue(false)}
+      onUsePass={canUsePass && deviceId ? (minutes) => joinTurn(deviceId, minutes, 'priority') : undefined}
+      footer={mobileCheckout && (user || showBrowserHelp) ? (
+        <CheckoutHandoff intent={passIntent} browserIssue={showBrowserHelp} desktop={Boolean(user && !mine)} />
+      ) : undefined}
+    />
+  )
+
   return (
     <main className="relative min-h-dvh overflow-x-hidden">
       <div className={gutter}>
@@ -234,14 +350,39 @@ function Room({ user }: { user: AuthUser | null }) {
           bootstrap={bootstrap}
           onAccess={openAccess}
           onLogout={logout}
-          onPriority={() => setPriorityOpen(true)}
+          onPriority={openPasses}
         />
       </div>
 
-      <StatusTicker message={ticker.message} tone={ticker.tone} />
+      <div className={mobileCheckout && !ownsTurn ? 'hidden' : undefined}>
+        <StatusTicker message={ticker.message} tone={ticker.tone} />
+      </div>
 
       <div className={gutter}>
-        <HeroLive streamState={streamState} publicView={publicView} openingRemainingMs={openingRemainingMs} />
+        {mobileCheckout && !ownsTurn ? (
+          <MobileOffer
+            plan={entryPlan}
+            status={!connected ? 'loading' : roomAvailable ? 'open' : 'closed'}
+            opensAt={openingRemainingMs > 0 ? state?.openingAt ?? null : null}
+            openingRemainingMs={openingRemainingMs}
+            live={streamState === 'live'}
+            hasPass={hasPass}
+            estimate={state?.priorityEstimate ?? null}
+            onChoose={openPasses}
+          />
+        ) : (
+          <HeroLive streamState={streamState} publicView={publicView} openingRemainingMs={openingRemainingMs} />
+        )}
+
+        {mobileCheckout && (
+          <div id="compra" tabIndex={-1} className={cn('scroll-mt-3 outline-none', mobileStep && 'mb-4')}>
+            {accessStep && <section className="panel-card" aria-label="Acceso a Costa Roja">{accessContent}</section>}
+            {paymentPanel}
+            {!mobileStep && showBrowserHelp && (
+              <div className="mb-4"><CheckoutHandoff intent={passIntent} browserIssue desktop={false} /></div>
+            )}
+          </div>
+        )}
 
         <div className="grid items-start gap-5 pb-4 lg:grid-cols-[minmax(0,1fr)_minmax(250px,26%)] xl:gap-7">
           <section
@@ -446,39 +587,21 @@ function Room({ user }: { user: AuthUser | null }) {
           </section>
 
           <aside className="grid gap-5" aria-label="Acceso y administración">
-            {!user && (
+            {!user && !mobileCheckout && (
               <section id="acceso" className="panel-card scroll-mt-6 overflow-hidden" aria-label="Estado de la sala y acceso">
                 {state ? (
                   <NowPlayingBar state={state} remainingMs={remainingMs} owner={owner} />
                 ) : (
                   <p className="px-4 py-3 text-sm text-cream/65" role="status">Conectando con la sala…</p>
                 )}
-                {accessMode ? (
-                  <>
-                    {chosenPackage && (
-                      <p className="px-4 pt-4 text-sm text-cream/75">
-                        Elegiste {chosenPackage.minutes} min por {formatDollars(chosenPackage.dollars)}.
-                        {registrationOpen ? ' Inicia sesión o crea tu cuenta para continuar.' : ' Inicia sesión para continuar.'}
-                      </p>
-                    )}
-                    <AccessPanel
-                      mode={accessMode}
-                      onModeChange={setAccessMode}
-                      registrationOpen={registrationOpen}
-                      bootstrap={bootstrap}
-                    />
-                  </>
-                ) : (
+                {accessStep ? accessContent : (
                   <div className="grid gap-3 border-t border-cream/10 p-4">
                     <h2 className="font-display text-2xl font-black uppercase leading-none text-cream">Juega por turnos</h2>
                     <p className="text-sm text-cream/70">Elige un pase por minutos para tomar el control de la PS5 cuando llegue tu turno.</p>
                     <GtaButton
                       fullWidth
                       iconLeft={<Gamepad2 />}
-                      onClick={() => {
-                        setChosenPlan(null)
-                        setPriorityOpen(true)
-                      }}
+                      onClick={openPasses}
                     >
                       Ver pases de juego
                     </GtaButton>
@@ -497,16 +620,19 @@ function Room({ user }: { user: AuthUser | null }) {
               <PlayPanel
                 state={state}
                 admin={user.role === 'ADMIN'}
-                onJoin={async (id, minutes, queue) => {
-                  await play.join(id, minutes, queue)
-                  refresh()
-                }}
+                available={roomAvailable}
+                paymentStatus={payment?.status}
+                onJoin={joinTurn}
                 onLeave={async () => {
                   await play.leave()
                   refresh()
                 }}
-                onPriority={() => setPriorityOpen(true)}
+                onPriority={openPasses}
               />
+            )}
+
+            {mobileCheckout && user && !priorityOpen && hasPass && !mine && (
+              <CheckoutHandoff intent={passIntent} browserIssue={false} desktop />
             )}
 
             {user?.role === 'ADMIN' && state && (
@@ -551,27 +677,7 @@ function Room({ user }: { user: AuthUser | null }) {
             }}
           />
         )}
-        {(!user || user.role === 'PLAYER') && (
-          <PaymentPanel
-            key={user?.id ?? 'guest'}
-            user={user}
-            open={priorityOpen}
-            publicPlans={state?.plans ?? []}
-            initialMinutes={chosenPlan}
-            quote={roomAvailable ? state?.priorityEstimate ?? null : null}
-            onChoose={(minutes) => {
-              setChosenPlan(minutes)
-              setPriorityOpen(false)
-              openAccess(registrationOpen ? 'register' : 'login')
-            }}
-            onClose={() => setPriorityOpen(false)}
-            onUsePass={canUsePass && deviceId ? async (minutes) => {
-              await play.join(deviceId, minutes, 'priority')
-              setPriorityOpen(false)
-              refresh()
-            } : undefined}
-          />
-        )}
+        {!mobileCheckout && paymentPanel}
 
         <section
           id="cola"
@@ -598,7 +704,7 @@ function Room({ user }: { user: AuthUser | null }) {
           authenticated={authenticated}
           publicView={publicView}
           onAccess={openAccess}
-          onViewPasses={!user || user.role === 'PLAYER' ? () => setPriorityOpen(true) : undefined}
+          onViewPasses={!user || user.role === 'PLAYER' ? openPasses : undefined}
         />
 
         <SiteFooter />

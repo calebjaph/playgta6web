@@ -29,11 +29,11 @@ export function useTurn(token: string | undefined, onUnauthorized: (token: strin
       pending = true
       const at = performance.now()
       try {
-        const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(3_000)])
-        const lobby = await request<LobbyPayload>('lobby', { signal })
+        const options = { signal: controller.signal, timeoutMs: 3_000 }
+        const lobby = await request<LobbyPayload>('lobby', options)
         let payload = lobby
         if (!publicView && token) {
-          const queue = await request<LobbyPayload>('queue', { token, signal })
+          const queue = await request<LobbyPayload>('queue', { ...options, token })
           payload = {
             ...lobby,
             ...queue,

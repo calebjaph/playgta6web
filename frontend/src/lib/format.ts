@@ -6,12 +6,20 @@ export function formatClock(ms: number): string {
   return `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`
 }
 
+export function formatOpeningClock(remainingMs: number): string {
+  const seconds = Math.ceil(remainingMs / 1_000)
+  const days = Math.floor(seconds / 86_400)
+  const hours = Math.floor(seconds / 3_600) % 24
+  const clock = `${String(hours).padStart(2, '0')}:${formatClock((seconds % 3_600) * 1_000)}`
+  return days > 0 ? `${days} ${days === 1 ? 'día' : 'días'} · ${clock}` : clock
+}
+
 /** Texto breve para las estimaciones de espera de la cola. */
 const dollars = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', minimumFractionDigits: 0 })
 const dollarsWithCents = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', minimumFractionDigits: 2 })
 
 export function formatDollars(amount: number, showCents = false): string {
-  return (showCents ? dollarsWithCents : dollars).format(amount)
+  return (showCents || !Number.isInteger(amount) ? dollarsWithCents : dollars).format(amount)
 }
 
 export function formatMinutes(minutes: number): string {

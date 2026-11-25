@@ -83,7 +83,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const saved = storedToken()
       if (saved && saved !== expected?.token) {
         try {
-          const profile = await request<ApiUser>('me', { token: saved, signal: signal && AbortSignal.any([signal, AbortSignal.timeout(5_000)]) })
+          const profile = await request<ApiUser>('me', { token: saved, signal, timeoutMs: 5_000 })
           if (stillCurrent()) acceptSession(toSession({ user: profile, token: saved }))
           return
         } catch (error) {
