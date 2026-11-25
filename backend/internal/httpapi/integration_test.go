@@ -89,6 +89,14 @@ func TestLoginQueueClaimEventsKick(t *testing.T) {
 		"username": "bea", "password": "password-ok-2", "role": "player",
 	}, http.StatusCreated)
 	bea := login(t, srv, "bea", "password-ok-2")
+	var beaID uuid.UUID
+	if err := pool.QueryRow(context.Background(), `SELECT id FROM users WHERE username = 'bea'`).Scan(&beaID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(context.Background(), `INSERT INTO payments (id, user_id, minutes, dollars, recipient, status, proof, mime, proof_hash, created_at)
+		VALUES (gen_random_uuid(), $1, 15, 5, 'sala', 'approved', '\x89504e47'::bytea, 'image/png', '\x03'::bytea, now())`, beaID); err != nil {
+		t.Fatal(err)
+	}
 
 	account := base64.StdEncoding.EncodeToString([]byte{1, 2, 3, 4, 5, 6, 7, 8})
 	dev := postJSON(t, srv, ada, "/api/v1/devices/register", map[string]any{
@@ -98,14 +106,14 @@ func TestLoginQueueClaimEventsKick(t *testing.T) {
 
 	// Unknown field is rejected.
 	res := doJSON(t, srv, bea, http.MethodPost, "/api/v1/queue", map[string]any{
-		"deviceId": deviceID, "durationMin": 10, "extra": true,
+		"deviceId": deviceID, "durationMin": 15, "extra": true,
 	})
 	if res.StatusCode != http.StatusBadRequest {
 		t.Fatalf("unknown field %d", res.StatusCode)
 	}
 
 	queued := postJSON(t, srv, bea, "/api/v1/queue", map[string]any{
-		"deviceId": deviceID, "durationMin": 10,
+		"deviceId": deviceID, "durationMin": 15,
 	}, http.StatusCreated)
 	if queued["status"] != "ready" {
 		t.Fatalf("status %v", queued["status"])
@@ -243,7 +251,7 @@ func TestEditablePaymentCatalog(t *testing.T) {
 	postJSON(t, srv, admin, queue, map[string]any{"deviceId": dev["id"], "durationMin": 60}, http.StatusCreated)
 }
 
-func TestFreeQueueAndPriorityPasses(t *testing.T) {
+func TestPriorityPassQueue(t *testing.T) {
 	app, srv := testApp(t)
 	postJSON(t, srv, "", "/api/v1/admin/users", map[string]any{
 		"username": "ada", "password": "password-ok-1", "role": "admin",
@@ -255,7 +263,7 @@ func TestFreeQueueAndPriorityPasses(t *testing.T) {
 		}, http.StatusCreated)
 		return login(t, srv, name, "password-ok-2")
 	}
-	first, free, upgrade, priority := player("bea"), player("cam"), player("dan"), player("eva")
+	first, second := player("bea"), player("cam")
 	postJSON(t, srv, admin, "/api/v1/admin/payments/yappy", map[string]any{"recipient": "sala"}, http.StatusNoContent)
 	dev := postJSON(t, srv, admin, "/api/v1/devices/register", map[string]any{
 		"host": "10.0.0.8", "pin": "12345678", "psnAccountId": "AQIDBAUGBwg=",
@@ -266,23 +274,10 @@ func TestFreeQueueAndPriorityPasses(t *testing.T) {
 			"deviceId": dev["id"], "durationMin": minutes, "queue": kind,
 		}, status)
 	}
-	claim := join(first, "free", 10, http.StatusCreated)
-	second := join(free, "free", 10, http.StatusCreated)
-	waiting := join(upgrade, "free", 10, http.StatusCreated)
-	join(priority, "free", 25, http.StatusBadRequest)
-	join(priority, "priority", 25, http.StatusConflict)
-	join(priority, "", 25, http.StatusConflict)
+	join(first, "free", 15, http.StatusBadRequest)
+	join(first, "priority", 15, http.StatusConflict)
+	join(first, "", 15, http.StatusConflict)
 
-	lobby := func() map[string]any {
-		return requestJSON(t, srv, "", http.MethodGet, "/api/v1/lobby", nil, http.StatusOK)
-	}
-	public := lobby()
-	estimate := public["priorityEstimate"].(map[string]any)
-	freeEstimate := public["freeEstimate"].(map[string]any)
-	if estimate["position"] != float64(1) || estimate["waitSec"] != float64(600) ||
-		freeEstimate["position"] != float64(3) || freeEstimate["waitSec"] != float64(1800) {
-		t.Fatalf("estimates: priority %v, free %v", estimate, freeEstimate)
-	}
 	buyPass := func(token string, minutes, price int, proof byte) {
 		result := postJSON(t, srv, token, "/api/v1/payments", map[string]any{
 			"minutes": minutes, "dollars": price, "method": "yappy",
@@ -292,23 +287,25 @@ func TestFreeQueueAndPriorityPasses(t *testing.T) {
 		postJSON(t, srv, admin, "/api/v1/admin/payments/"+payment["id"].(string)+"/review",
 			map[string]any{"approve": true}, http.StatusNoContent)
 	}
-	buyPass(priority, 25, 8, 1)
-	paid := join(priority, "priority", 25, http.StatusCreated)
-	buyPass(upgrade, 35, 10, 2)
-	upgraded := join(upgrade, "priority", 35, http.StatusCreated)
-	if upgraded["id"] != waiting["id"] || upgraded["durationMin"] != float64(35) || upgraded["priority"] != true {
-		t.Fatalf("upgrade: %v", upgraded)
+	buyPass(first, 15, 5, 1)
+	claim := join(first, "priority", 15, http.StatusCreated)
+	if claim["status"] != "ready" || claim["priority"] != true {
+		t.Fatalf("claim: %v", claim)
 	}
-	public = lobby()
+	buyPass(second, 15, 5, 2)
+	waiting := join(second, "priority", 15, http.StatusCreated)
+
+	lobby := func() map[string]any {
+		return requestJSON(t, srv, "", http.MethodGet, "/api/v1/lobby", nil, http.StatusOK)
+	}
+	public := lobby()
 	order := public["queue"].([]any)
-	if public["current"].(map[string]any)["id"] != claim["id"] || len(order) != 3 ||
-		order[0].(map[string]any)["id"] != paid["id"] ||
-		order[1].(map[string]any)["id"] != upgraded["id"] ||
-		order[2].(map[string]any)["id"] != second["id"] {
-		t.Fatalf("queue order: %+v", public)
+	if public["current"].(map[string]any)["id"] != claim["id"] || len(order) != 1 ||
+		order[0].(map[string]any)["id"] != waiting["id"] {
+		t.Fatalf("queue: %+v", public)
 	}
-	estimate = public["priorityEstimate"].(map[string]any)
-	if estimate["position"] != float64(3) || estimate["waitSec"] != float64(4200) {
+	estimate := public["priorityEstimate"].(map[string]any)
+	if estimate["position"] != float64(2) || estimate["waitSec"] != float64(1800) {
 		t.Fatalf("priority estimate: %v", estimate)
 	}
 	deviceID := uuid.MustParse(dev["id"].(string))
@@ -318,12 +315,12 @@ func TestFreeQueueAndPriorityPasses(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	payment := requestJSON(t, srv, priority, http.MethodGet, "/api/v1/payments", nil, http.StatusOK)["payment"].(map[string]any)
+	payment := requestJSON(t, srv, second, http.MethodGet, "/api/v1/payments", nil, http.StatusOK)["payment"].(map[string]any)
 	if payment["status"] != "approved" {
 		t.Fatalf("expired pass: %v", payment)
 	}
-	reused := join(priority, "priority", 25, http.StatusCreated)
-	if reused["status"] != "queued" || reused["position"] != float64(1) {
+	reused := join(second, "priority", 15, http.StatusCreated)
+	if reused["status"] != "ready" || reused["priority"] != true || reused["durationMin"] != float64(15) {
 		t.Fatalf("reused pass: %v", reused)
 	}
 }

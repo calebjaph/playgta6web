@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Crown, Eye, Gamepad2, LoaderCircle, WifiOff } from 'lucide-react'
+import { Eye, Gamepad2, LoaderCircle, WifiOff } from 'lucide-react'
 import { AccessPanel, type AccessMode } from './components/auth/AccessPanel'
 import { ControlGuide } from './components/game/ControlGuide'
 import { VideoPlayer } from './components/game/VideoPlayer'
@@ -83,7 +83,7 @@ function Room({ user }: { user: AuthUser | null }) {
         ? { message: `TURNO EN PAUSA · ${time} RESTANTES · EL ADMIN CONTROLA EL RELOJ`, tone: 'paused' }
         : state?.queue.length
           ? { message: 'VICE CITY PRIVATE LOBBY · TURNOS EN ESPERA', tone: 'waiting' }
-          : { message: 'VICE CITY PRIVATE LOBBY · ÚNETE A LA FILA GRATIS', tone: 'waiting' }
+          : { message: 'VICE CITY PRIVATE LOBBY · CONSIGUE TU PASE PARA JUGAR', tone: 'waiting' }
 
   const ownerName = owner?.username
 
@@ -278,14 +278,12 @@ function Room({ user }: { user: AuthUser | null }) {
                       iconLeft={<Gamepad2 />}
                       onClick={() => {
                         setChosenPlan(null)
-                        openAccess(registrationOpen ? 'register' : 'login')
+                        setPriorityOpen(true)
                       }}
                     >
-                      Jugar gratis
+                      Jugar
                     </GtaButton>
-                    <GtaButton fullWidth variant="ghost" iconLeft={<Crown />} onClick={() => setPriorityOpen(true)}>
-                      Pase prioritario
-                    </GtaButton>
+                    <p className="text-xs text-cream/55">Para jugar necesitas un pase prioritario.</p>
                   </div>
                 )}
               </section>

@@ -24,7 +24,8 @@ export function AdminUsers({ token }: { token: string }) {
 
   async function create(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    const fields = new FormData(event.currentTarget)
+    const form = event.currentTarget
+    const fields = new FormData(form)
     setBusy(true)
     setError('')
     try {
@@ -36,7 +37,7 @@ export function AdminUsers({ token }: { token: string }) {
           role: String(fields.get('role') ?? 'player'),
         },
       })
-      event.currentTarget.reset()
+      form.reset()
       await load()
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'No se pudo crear.')

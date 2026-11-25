@@ -1260,7 +1260,7 @@ func queueJSON(s turns.Snapshot) map[string]any {
 	return map[string]any{
 		"serverTime": events.Stamp(s.ServerTime), "locked": s.Locked,
 		"durationsMin": s.DurationsMin, "plans": s.Catalog.Plans(), "current": current, "queue": q, "mine": mine,
-		"freeMinutes": turns.FreeMinutes, "freeEstimate": s.FreeEstimate, "priorityEstimate": s.PriorityEstimate,
+		"priorityEstimate": s.PriorityEstimate,
 	}
 }
 

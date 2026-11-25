@@ -99,6 +99,11 @@ func TestParallelEnqueueOneLiveTurnEach(t *testing.T) {
 	if _, err := pool.Exec(ctx, `INSERT INTO users (id, username, password_hash, role) VALUES ($1,'a','x','player'),($2,'b','x','player')`, a, b); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := pool.Exec(ctx, `INSERT INTO payments (id, user_id, minutes, dollars, recipient, status, proof, mime, proof_hash, created_at)
+		VALUES (gen_random_uuid(), $1, 10, 5, 'sala', 'approved', '\x89504e47'::bytea, 'image/png', '\x01'::bytea, now()),
+		       (gen_random_uuid(), $2, 10, 5, 'sala', 'approved', '\x89504e47'::bytea, 'image/png', '\x02'::bytea, now())`, a, b); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := pool.Exec(ctx, `INSERT INTO devices (id, name, host, status) VALUES ($1,'ps5','10.0.0.2','on')`, dev); err != nil {
 		t.Fatal(err)
 	}

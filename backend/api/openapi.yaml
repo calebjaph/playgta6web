@@ -132,13 +132,13 @@ paths:
       summary: Queue snapshot
       responses:
         "200":
-          description: Current and waiting turns, available passes and estimates for each queue.
+          description: Current and waiting turns, available passes and queue estimate.
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/Queue"
     post:
-      summary: Join the free or priority queue
+      summary: Join the queue with a priority pass
       requestBody:
         required: true
         content:
@@ -152,8 +152,8 @@ paths:
                 durationMin: { type: integer, minimum: 1 }
                 queue:
                   type: string
-                  enum: [free, priority]
-                  description: A priority turn requires a matching approved pass. When omitted, a matching pass is used automatically or the player receives a free turn.
+                  enum: [priority]
+                  description: Players need a matching approved pass to play. Admins join with catalog durations.
       responses:
         "201": { description: turn }
   /api/v1/queue/me:
@@ -390,7 +390,7 @@ components:
     Queue:
       type: object
       additionalProperties: false
-      required: [serverTime, locked, durationsMin, plans, current, queue, mine, freeMinutes, freeEstimate, priorityEstimate]
+      required: [serverTime, locked, durationsMin, plans, current, queue, mine, priorityEstimate]
       properties:
         serverTime: { type: string, format: date-time }
         locked: { type: boolean }
@@ -405,9 +405,6 @@ components:
           type: integer
           minimum: 0
           description: Minutes available from the caller's approved payment, or zero.
-        freeMinutes: { type: integer, minimum: 1 }
-        freeEstimate:
-          $ref: "#/components/schemas/QueueEstimate"
         priorityEstimate:
           $ref: "#/components/schemas/QueueEstimate"
         current: {}

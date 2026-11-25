@@ -11,8 +11,8 @@ const steps = [
   {
     number: '02 / ESPERA',
     symbol: <Timer className="size-9" aria-hidden="true" />,
-    title: 'Elige tu fila',
-    copy: 'Únete gratis o usa un pase aprobado para entrar a la fila prioritaria. El turno en curso se completa antes de llamar al siguiente.',
+    title: 'Consigue tu pase',
+    copy: 'Elige un pase prioritario para entrar a la fila. El turno en curso se completa antes de llamar al siguiente.',
   },
   {
     number: '03 / JUEGA',
@@ -43,7 +43,7 @@ export function HowItWorks({
           </h2>
         </div>
         <p className="max-w-xs text-sm leading-relaxed text-cream/45">
-          Juega gratis por la fila de la comunidad. El pase prioritario es opcional.
+          El pase prioritario es tu acceso para jugar. La fila avanza por turnos.
         </p>
       </div>
 
@@ -86,8 +86,8 @@ export function HowItWorks({
           </h2>
           <p className="mt-3 max-w-lg text-sm font-medium leading-relaxed text-ink/70">
             {authenticated
-              ? 'Únete a la fila gratis o elige un pase prioritario.'
-              : 'Crea tu cuenta gratis para entrar a la fila de la comunidad.'}
+              ? 'Consigue tu pase prioritario para entrar a la fila.'
+              : 'Crea tu cuenta para conseguir tu pase de juego.'}
           </p>
         </div>
         <div className="relative mt-6 flex shrink-0 flex-wrap items-center gap-3 lg:mt-0">
@@ -106,7 +106,7 @@ export function HowItWorks({
                 onClick={() => onAccess(registrationOpen ? 'register' : 'login')}
                 className="inline-flex min-h-[56px] items-center justify-center gap-3 bg-ink px-6 font-sans text-[0.66rem] font-bold uppercase tracking-[0.14em] text-cream shadow-[7px_7px_0_#fff4d4] transition-transform hover:translate-x-0.5 hover:translate-y-0.5 hover:shadow-[4px_4px_0_#fff4d4]"
               >
-                {registrationOpen ? 'Crear cuenta gratis' : 'Iniciar sesión'}
+                {registrationOpen ? 'Crear cuenta' : 'Iniciar sesión'}
                 <ArrowRight className="size-4" aria-hidden="true" />
               </button>
               <button

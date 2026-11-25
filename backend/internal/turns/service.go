@@ -24,8 +24,6 @@ import (
 )
 
 const (
-	FreeMinutes   = 10
-	QueueFree     = "free"
 	QueuePriority = "priority"
 )
 
@@ -47,7 +45,6 @@ type Snapshot struct {
 	Ahead            int
 	Wait             int
 	Remaining        int
-	FreeEstimate     *QueueEstimate
 	PriorityEstimate *QueueEstimate
 }
 
@@ -142,7 +139,7 @@ func (s *Service) Enqueue(ctx context.Context, userID uuid.UUID, username, role 
 	if role == "viewer" {
 		return out, turnengine.NewError(turnengine.CodeRoleForbidden)
 	}
-	if queue != "" && queue != QueueFree && queue != QueuePriority {
+	if queue != "" && queue != QueuePriority {
 		return out, turnengine.NewError("INVALID")
 	}
 	err := s.withDevice(ctx, deviceID, func(tx pgx.Tx, st *turnengine.State) ([]turnengine.Effect, error) {
@@ -154,22 +151,20 @@ func (s *Service) Enqueue(ctx context.Context, userID uuid.UUID, username, role 
 			return nil, turnengine.NewError(turnengine.CodeDeviceOffline)
 		}
 		var paid bool
-		if role == "player" && queue != QueueFree {
+		if role == "player" {
 			minutes, err := payments.ApprovedMinutes(ctx, tx, userID)
 			if err != nil {
 				return nil, err
 			}
 			paid = minutes > 0 && minutes == duration
+			if !paid {
+				return nil, turnengine.NewError("PAYMENT_REQUIRED")
+			}
 		}
-		switch {
-		case !paid && (queue == QueuePriority || (role == "player" && queue == "" && duration != FreeMinutes)):
-			return nil, turnengine.NewError("PAYMENT_REQUIRED")
-		case paid:
+		if paid {
 			st.Params.Durations = []int{duration}
 			st.Params.MaxDurationByRole = nil
-		case queue == QueueFree || role == "player":
-			st.Params.Durations = []int{FreeMinutes}
-		default:
+		} else {
 			catalog, err := payments.LoadCatalog(ctx, tx)
 			if err != nil {
 				return nil, err
@@ -611,20 +606,15 @@ func (s *Service) queue(ctx context.Context, q querier, userID, deviceID uuid.UU
 	pos, ahead, wait, rem := st.Ahead(userID, now)
 	snap.Position, snap.Ahead, snap.Wait, snap.Remaining = pos, ahead, wait, rem
 	if !st.Locked {
-		free := QueueEstimate{Position: 1, WaitSec: rem}
-		priority := free
+		priority := QueueEstimate{Position: 1, WaitSec: rem}
 		for _, t := range snap.Queue {
-			if t.UserID == userID {
+			if t.UserID == userID || !t.Priority {
 				continue
 			}
-			free.Position++
-			free.WaitSec += t.DurationMin * 60
-			if t.Priority {
-				priority.Position++
-				priority.WaitSec += t.DurationMin * 60
-			}
+			priority.Position++
+			priority.WaitSec += t.DurationMin * 60
 		}
-		snap.FreeEstimate, snap.PriorityEstimate = &free, &priority
+		snap.PriorityEstimate = &priority
 	}
 	return snap, nil
 }

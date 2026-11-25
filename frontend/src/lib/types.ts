@@ -91,8 +91,6 @@ export interface TurnState {
   devices: ConsoleDevice[]
   durationsMin: number[]
   approvedMinutes: number
-  freeMinutes: number
-  freeEstimate: QueueEstimate | null
   priorityEstimate: QueueEstimate | null
   locked: boolean
   bootstrap: boolean
@@ -101,7 +99,7 @@ export interface TurnState {
   nextTurnId: string | null
 }
 
-export type QueueKind = 'free' | 'priority'
+export type QueueKind = 'priority'
 
 export interface QueueEstimate {
   position: number

@@ -6,8 +6,6 @@ export interface LobbyPayload {
   durationsMin: number[]
   plans?: PaymentPlan[]
   approvedMinutes?: number
-  freeMinutes?: number
-  freeEstimate?: QueueEstimate | null
   priorityEstimate?: QueueEstimate | null
   current: QueueTurn | null
   queue: QueueTurn[]
@@ -63,8 +61,6 @@ export function toTurnState(payload: LobbyPayload, previous?: TurnState | null):
     devices: payload.devices ?? previous?.devices ?? [],
     durationsMin: durations,
     approvedMinutes: payload.approvedMinutes ?? 0,
-    freeMinutes: payload.freeMinutes ?? 10,
-    freeEstimate: payload.freeEstimate ?? null,
     priorityEstimate: payload.priorityEstimate ?? null,
     locked: Boolean(payload.locked),
     bootstrap: payload.bootstrap ?? previous?.bootstrap ?? false,

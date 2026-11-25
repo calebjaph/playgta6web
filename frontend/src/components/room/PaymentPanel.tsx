@@ -139,7 +139,7 @@ export function PaymentPanel({
       {error && <p className="mt-3 text-sm text-coral" role="alert">{error}</p>}
 
       <p className="mt-4 text-sm leading-relaxed text-cream/75">
-        Puedes jugar por la fila gratis. Con un pase aprobado entras a la fila prioritaria y juegas los minutos elegidos.
+        Para jugar necesitas un pase. Con un pase aprobado entras a la fila y juegas los minutos elegidos.
         Si no alcanzas a tomar tu turno, conservas el pase.
       </p>
 

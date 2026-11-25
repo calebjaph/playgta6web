@@ -1,7 +1,6 @@
 import { useState } from 'react'
 import { Crown, Gamepad2 } from 'lucide-react'
 import { GtaButton } from '../ui/GtaButton'
-import { formatWait } from '../../lib/format'
 import type { QueueKind, TurnState } from '../../lib/types'
 
 export function PlayPanel({
@@ -41,7 +40,7 @@ export function PlayPanel({
   const label = !deviceId
     ? 'Todavía no hay una PS5 emparejada.'
     : mine?.status === 'queued'
-      ? mine.priority ? 'Estás en la fila prioritaria.' : 'Estás en la fila gratis.'
+      ? 'Estás en la fila prioritaria.'
       : mine?.status === 'ready'
         ? 'Tu turno está listo. Reclamándolo…'
         : mine?.status === 'active'
@@ -52,7 +51,7 @@ export function PlayPanel({
             ? 'La cola está cerrada.'
             : !available
               ? 'La consola está desconectada.'
-              : admin ? 'Elige la duración de tu turno.' : 'Juega gratis o usa un pase prioritario.'
+              : admin ? 'Elige la duración de tu turno.' : 'Necesitas un pase prioritario para jugar.'
 
   return (
     <section className="panel-card p-5" aria-labelledby="play-heading">
@@ -81,21 +80,6 @@ export function PlayPanel({
       )}
       {!admin && canUsePass && (
         <div className="mt-4 grid gap-2">
-          {!mine && deviceId && available && (
-            <>
-              <GtaButton
-                variant="ghost"
-                disabled={busy}
-                iconLeft={<Gamepad2 />}
-                onClick={() => void run(() => onJoin(deviceId, state.freeMinutes, 'free'))}
-              >
-                Fila gratis · {state.freeMinutes} min
-              </GtaButton>
-              {state.freeEstimate && (
-                <p className="text-xs text-cream/65">Espera estimada {formatWait(state.freeEstimate.waitSec)}</p>
-              )}
-            </>
-          )}
           {state.approvedMinutes > 0 && deviceId && available ? (
             <GtaButton
               disabled={busy}
@@ -105,7 +89,7 @@ export function PlayPanel({
               Usar pase · {state.approvedMinutes} min
             </GtaButton>
           ) : (
-            <GtaButton variant="ghost" iconLeft={<Crown />} onClick={onPriority}>Pase prioritario</GtaButton>
+            <GtaButton iconLeft={<Crown />} onClick={onPriority}>Pase prioritario</GtaButton>
           )}
         </div>
       )}

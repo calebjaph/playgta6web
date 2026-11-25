@@ -50,7 +50,8 @@ export function AdminConsole({ token }: { token: string }) {
 
   async function pair(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    const fields = new FormData(event.currentTarget)
+    const form = event.currentTarget
+    const fields = new FormData(form)
     setBusy(true)
     setError('')
     setNotice('')
@@ -63,7 +64,7 @@ export function AdminConsole({ token }: { token: string }) {
           psnAccountId: String(fields.get('psnAccountId') ?? '').trim(),
         },
       })
-      event.currentTarget.reset()
+      form.reset()
       setHost('')
       setNotice('PS5 emparejada. Remote Play usará esta consola en los turnos.')
       await load()
