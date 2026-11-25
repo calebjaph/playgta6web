@@ -24,15 +24,16 @@ const MaxPerSecond = 250
 //	8 L1, 9 R1, 10 L3, 11 R3, 12 options, 13 create, 14 touchpad, 15 PS,
 //	16 L2, 17 R2.
 type Pad struct {
-	T       string `json:"t"`
-	Seq     uint32 `json:"seq"`
-	Buttons uint32 `json:"buttons"`
-	LX      int16  `json:"lx"`
-	LY      int16  `json:"ly"`
-	RX      int16  `json:"rx"`
-	RY      int16  `json:"ry"`
-	L2      uint8  `json:"l2"`
-	R2      uint8  `json:"r2"`
+	T         string `json:"t"`
+	Seq       uint32 `json:"seq"`
+	InputMode string `json:"inputMode,omitempty"`
+	Buttons   uint32 `json:"buttons"`
+	LX        int16  `json:"lx"`
+	LY        int16  `json:"ly"`
+	RX        int16  `json:"rx"`
+	RY        int16  `json:"ry"`
+	L2        uint8  `json:"l2"`
+	R2        uint8  `json:"r2"`
 }
 
 // Control is a DataChannel "control" message.

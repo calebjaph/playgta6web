@@ -313,3 +313,137 @@
     @apply inline-flex items-center border border-turquoise/50 px-2 py-1 font-sans text-[0.58rem] font-bold uppercase tracking-[0.16em] text-turquoise;
   }
 }
+
+.stream-panel[data-expanded="true"] {
+  backdrop-filter: none;
+  overflow: visible;
+}
+
+.game-screen[data-expanded="true"] {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  height: 100dvh;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+}
+
+.game-screen:fullscreen .game-video,
+.game-screen[data-expanded="true"] .game-video {
+  flex: 1;
+  min-height: 0;
+  aspect-ratio: auto;
+}
+
+.touch-controls {
+  --touch-button: 2.625rem;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.5rem;
+  padding: 0.5rem;
+  background: #1c1223;
+}
+
+.touch-controls-side,
+.touch-controls-thumbs {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.touch-controls-row {
+  display: flex;
+  justify-content: center;
+  gap: 0.2rem;
+}
+
+.touch-controls-cross {
+  display: grid;
+  grid-template-columns: repeat(3, var(--touch-button));
+  grid-template-rows: repeat(3, var(--touch-button));
+}
+
+.touch-control-button {
+  display: grid;
+  min-width: var(--touch-button);
+  min-height: var(--touch-button);
+  place-items: center;
+  border: 1px solid #fffbf54d;
+  border-radius: 0.65rem;
+  padding: 0.25rem 0.4rem;
+  background: #100a15e6;
+  font-size: 0.9rem;
+  font-weight: 700;
+  touch-action: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+
+.touch-control-button[data-pressed="true"] {
+  border-color: #71f9e4;
+  background: #71f9e4;
+  color: #100a15;
+}
+
+.touch-stick {
+  display: grid;
+  justify-items: center;
+  gap: 0.2rem;
+}
+
+.touch-stick-base {
+  position: relative;
+  width: 5rem;
+  aspect-ratio: 1;
+  border: 1px solid #fffbf54d;
+  border-radius: 50%;
+  background: #100a15d9;
+  touch-action: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+
+.touch-stick-thumb {
+  position: absolute;
+  width: 40%;
+  aspect-ratio: 1;
+  transform: translate(-50%, -50%);
+  border: 1px solid #71f9e4;
+  border-radius: 50%;
+  background: #244947;
+  pointer-events: none;
+}
+
+@media (min-width: 34rem) {
+  .touch-controls-thumbs {
+    flex-direction: row;
+  }
+}
+
+@media (max-width: 22.5rem) {
+  .touch-controls {
+    --touch-button: 2.375rem;
+  }
+}
+
+@media (orientation: landscape) {
+  .game-screen:fullscreen .touch-controls,
+  .game-screen[data-expanded="true"] .touch-controls {
+    position: absolute;
+    inset: auto env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+    z-index: 25;
+    padding: 0.5rem;
+    background: transparent;
+    pointer-events: none;
+  }
+
+  .game-screen:fullscreen .touch-control-button,
+  .game-screen:fullscreen .touch-stick-base,
+  .game-screen[data-expanded="true"] .touch-control-button,
+  .game-screen[data-expanded="true"] .touch-stick-base {
+    pointer-events: auto;
+  }
+
+  .touch-controls-side:first-child { align-items: flex-start; }
+  .touch-controls-side:nth-child(2) { align-items: flex-end; }
+}

@@ -1,39 +1,46 @@
-import { useLayoutEffect, useRef, type RefObject } from 'react'
+import { useCallback, useLayoutEffect, useRef, type RefObject } from 'react'
 import type { ControlMode } from '../lib/inputMapping'
 import { PadState } from '../lib/pad'
-import type { InputMessage } from '../lib/types'
+import type { InputMessage, PlayerInputMode } from '../lib/types'
 import { useGameInput } from './useGameInput'
 
 interface TurnInputOptions {
   epoch: number
   enabled: boolean
   suspended: boolean
+  inputMode: PlayerInputMode
   mode: ControlMode
   onToggleMode?: () => void
   surface: RefObject<HTMLElement | null>
   sink: RefObject<((body: string) => void) | null>
 }
 
-export function useTurnInput({ epoch, enabled, suspended, mode, onToggleMode, surface, sink }: TurnInputOptions) {
+type StickMessage = Extract<InputMessage, { type: 'stick' }>
+
+export function useTurnInput({ epoch, enabled, suspended, inputMode, mode, onToggleMode, surface, sink }: TurnInputOptions) {
   const pending = useRef<InputMessage[]>([])
-  const pendingCamera = useRef<Extract<InputMessage, { type: 'stick' }> | null>(null)
+  const sticks = useRef<Partial<Record<StickMessage['stick'], StickMessage>>>({})
   const padRef = useRef<PadState | null>(null)
   const releasePad = useRef<(() => void) | null>(null)
+  const currentInputMode = useRef(inputMode)
+  currentInputMode.current = inputMode
+
+  const queueInput = useCallback((message: InputMessage) => {
+    if (!enabled || suspended || !sink.current) return
+    if (message.type === 'stick' && (message.stick === 'right' || message.source === 'touch')) {
+      sticks.current[message.stick] = message
+    } else {
+      pending.current.push(message)
+    }
+  }, [enabled, sink, suspended])
 
   const sampleCamera = useGameInput({
-    enabled: enabled && !suspended,
+    enabled: enabled && !suspended && inputMode === 'desktop',
     mode,
     epoch,
     onToggleMode,
     surface,
-    onInput(message) {
-      if (!sink.current) return
-      if (message.type === 'stick' && message.stick === 'right') {
-        pendingCamera.current = message
-      } else {
-        pending.current.push(message)
-      }
-    },
+    onInput: queueInput,
   })
 
   useLayoutEffect(() => {
@@ -43,7 +50,7 @@ export function useTurnInput({ epoch, enabled, suspended, mode, onToggleMode, su
     const area = surface.current
     let wasLocked = Boolean(area && document.pointerLockElement === area)
     let previousFrame = performance.now()
-    let repeats = 0
+    let repeats = 3
 
     const timer = window.setInterval(() => {
       const now = performance.now()
@@ -52,12 +59,11 @@ export function useTurnInput({ epoch, enabled, suspended, mode, onToggleMode, su
       const send = sink.current
       if (!send) return
 
-      // La cámara se mide justo antes de enviar y nunca espera la cola de teclas.
-      const camera = pendingCamera.current
-      if (camera) {
-        pad.apply(camera)
-        pendingCamera.current = null
-      }
+      // Los sticks continuos envían su última posición aunque haya botones en cola.
+      const { left, right } = sticks.current
+      if (left) pad.apply(left)
+      if (right) pad.apply(right)
+      if (left || right) sticks.current = {}
 
       // Envía cada transición de un control en un paquete distinto, incluso
       // si una pulsación o un movimiento corto empieza y termina entre ticks.
@@ -71,21 +77,21 @@ export function useTurnInput({ epoch, enabled, suspended, mode, onToggleMode, su
         consumed++
       }
       if (consumed) pending.current.splice(0, consumed)
-      if (consumed || camera) {
+      if (consumed || left || right) {
         repeats = 2
       } else if (repeats) {
         repeats--
       } else {
         return
       }
-      send(pad.snapshot())
+      send(pad.snapshot(currentInputMode.current))
     }, 16)
 
     function release() {
       pending.current.length = 0
-      pendingCamera.current = null
+      sticks.current = {}
       pad.release()
-      sink.current?.(pad.snapshot())
+      sink.current?.(pad.snapshot(currentInputMode.current))
       // El canal de mando es no fiable. Repite el estado neutro en los próximos ticks.
       repeats = 2
     }
@@ -119,5 +125,7 @@ export function useTurnInput({ epoch, enabled, suspended, mode, onToggleMode, su
 
   useLayoutEffect(() => {
     releasePad.current?.()
-  }, [mode, suspended])
+  }, [inputMode, mode, suspended])
+
+  return queueInput
 }

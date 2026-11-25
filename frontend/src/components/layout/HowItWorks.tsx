@@ -28,7 +28,7 @@ export function HowItWorks({
     {
       icon: Gamepad2,
       title: 'Toma el mando',
-      copy: 'Cuando llegue tu turno, controla la PS5 con el teclado y el ratón desde el navegador. Puedes ampliar el vídeo a pantalla completa.',
+      copy: 'Cuando llegue tu turno, controla la PS5 desde el navegador con teclado y ratón o con el mando táctil del móvil.',
     },
   ]
 

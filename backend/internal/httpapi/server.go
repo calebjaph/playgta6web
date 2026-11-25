@@ -223,7 +223,7 @@ func (a *App) lobby(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	body := queueJSON(snap)
+	body := a.queueJSON(snap)
 	body["registrationEnabled"] = a.Cfg.RegistrationEnabled
 	body["publicStream"] = true
 	body["bootstrap"] = users == 0
@@ -642,7 +642,7 @@ func (a *App) queue(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	body := queueJSON(snap)
+	body := a.queueJSON(snap)
 	if u.Role == auth.RolePlayer {
 		minutes, err := payments.ApprovedMinutes(r.Context(), a.Pool, u.ID)
 		if err != nil {
@@ -1286,14 +1286,20 @@ func turnJSON(t turnengine.Turn) map[string]any {
 	return m
 }
 
-func queueJSON(s turns.Snapshot) map[string]any {
+func (a *App) queueJSON(s turns.Snapshot) map[string]any {
 	q := make([]any, 0, len(s.Queue))
 	for _, t := range s.Queue {
 		q = append(q, turnJSON(t))
 	}
 	var current any
 	if s.Current != nil {
-		current = turnJSON(*s.Current)
+		turn := turnJSON(*s.Current)
+		if session, ok := a.Media.LiveTurn(s.Current.ID); ok {
+			if mode := session.InputMode(); mode != "" {
+				turn["inputMode"] = mode
+			}
+		}
+		current = turn
 	}
 	var mine any
 	if s.Mine != nil {

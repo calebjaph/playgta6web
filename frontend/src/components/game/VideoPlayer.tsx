@@ -3,23 +3,26 @@ import {
   useEffect,
   useRef,
   useState,
+  type ReactNode,
   type RefObject,
 } from 'react'
 import { RefreshCw, Volume2, VolumeX } from 'lucide-react'
 import { getIceServers, isDemoMode } from '../../lib/config'
 import { cn, focusRing } from '../../lib/cn'
 import type { ControlMode } from '../../lib/inputMapping'
-import type { StreamState, StreamStats } from '../../lib/types'
+import type { PlayerInputMode, StreamState, StreamStats } from '../../lib/types'
 import { GtaButton } from '../ui/GtaButton'
 import { useTurnInput } from '../../hooks/useTurnInput'
 import type { PlayLink } from '../../hooks/usePlaySession'
 import { DemoSignal } from './DemoSignal'
+import { TouchControls } from './TouchControls'
 
 export interface VideoPlayerProps {
   title?: string
   /** El usuario tiene el turno y el canal de mando operativo. */
   isMyTurn?: boolean
   inputSuspended?: boolean
+  inputMode: PlayerInputMode
   controlMode: ControlMode
   controlSurface: RefObject<HTMLElement | null>
   onToggleControlMode: () => void
@@ -32,6 +35,7 @@ export interface VideoPlayerProps {
   onStats?: (stats: StreamStats) => void
   onExit?: () => void
   className?: string
+  children?: ReactNode
 }
 
 interface SignalMessage {
@@ -63,6 +67,7 @@ export function VideoPlayer({
   title,
   isMyTurn = false,
   inputSuspended = false,
+  inputMode,
   controlMode,
   controlSurface,
   onToggleControlMode,
@@ -73,6 +78,7 @@ export function VideoPlayer({
   onStats,
   onExit,
   className,
+  children,
 }: VideoPlayerProps) {
   const demoMode = demo ?? isDemoMode
   const videoRef = useRef<HTMLVideoElement>(null)
@@ -87,10 +93,12 @@ export function VideoPlayer({
 
   // Sólo el dueño del turno puede enviar entradas por el canal de mando.
   const padSink = useRef<((body: string) => void) | null>(null)
-  useTurnInput({
+  const inputEnabled = !demoMode && isMyTurn && Boolean(openLink) && streamState === 'live'
+  const queueInput = useTurnInput({
     epoch: turnEpoch,
-    enabled: !demoMode && isMyTurn && Boolean(openLink) && streamState === 'live',
+    enabled: inputEnabled,
     suspended: inputSuspended,
+    inputMode,
     mode: controlMode,
     onToggleMode: onToggleControlMode,
     surface: controlSurface,
@@ -463,80 +471,86 @@ export function VideoPlayer({
   const endpointHost = window.location.host
 
   return (
-    <div
-      className={cn('relative h-full w-full overflow-hidden bg-ink', className)}
-      data-stream-state={streamState}
-    >
-      <video
-        ref={videoRef}
-        className={cn(
-          'absolute inset-0 h-full w-full bg-ink object-contain',
-          demoMode && 'hidden',
-        )}
-        autoPlay
-        playsInline
-        muted={muted}
-        onPlaying={() => setPlayBlocked(false)}
-        aria-label={title ? `Transmisión de ${title}` : 'Transmisión de la PlayStation 5'}
-      />
-
-      {demoMode && <DemoSignal />}
-
-      {!demoMode && streamState === 'live' && hasAudio && (
-        <button
-          type="button"
-          onClick={() => void toggleSound()}
+    <>
+      <div
+        className={cn('game-video relative aspect-video w-full overflow-hidden bg-ink', className)}
+        data-stream-state={streamState}
+      >
+        <video
+          ref={videoRef}
           className={cn(
-            'absolute right-3 top-20 z-20 inline-flex min-h-11 items-center gap-2 border-2 border-cream/30 bg-ink/75 px-3 py-2 font-mono text-[0.7rem] font-semibold uppercase tracking-[0.14em] text-cream backdrop-blur-sm transition-colors hover:border-sun hover:text-sun sm:right-5',
-            focusRing,
+            'absolute inset-0 h-full w-full bg-ink object-contain',
+            demoMode && 'hidden',
           )}
-          aria-label={muted ? 'Activar sonido de la transmisión' : 'Silenciar transmisión'}
-        >
-          {muted ? (
-            <VolumeX className="size-4" aria-hidden="true" />
-          ) : (
-            <Volume2 className="size-4" aria-hidden="true" />
-          )}
-          <span className="hidden sm:inline">{muted ? 'Activar sonido' : 'Silenciar'}</span>
-        </button>
-      )}
-
-      {playBlocked && streamState === 'live' && (
-        <div className="absolute inset-0 z-20 grid place-items-center bg-ink/45 p-6">
-          <GtaButton onClick={() => void resumePlayback()} iconLeft={<RefreshCw />}>
-            Reanudar señal
-          </GtaButton>
-        </div>
-      )}
-
-      {streamState === 'idle' && (
-        <div className="absolute inset-0 grid place-items-center bg-ink p-4 text-center text-cream/70" role="status">
-          La transmisión comenzará cuando alguien juegue.
-        </div>
-      )}
-
-      {streamState === 'connecting' && (
-        <ConnectingOverlay demoMode={demoMode} endpointHost={endpointHost} onExit={onExit} />
-      )}
-
-      {streamState === 'reconnecting' && (
-        <ReconnectingOverlay
-          attempt={attempt}
-          message={errorMessage}
-          onExit={onExit}
+          autoPlay
+          playsInline
+          muted={muted}
+          onPlaying={() => setPlayBlocked(false)}
+          aria-label={title ? `Transmisión de ${title}` : 'Transmisión de la PlayStation 5'}
         />
-      )}
 
-      {streamState === 'error' && (
-        <ErrorOverlay
-          code={errorCode}
-          message={errorMessage}
-          endpointHost={endpointHost}
-          onRetry={reconnect}
-          onExit={onExit}
-        />
+        {demoMode && <DemoSignal />}
+
+        {!demoMode && streamState === 'live' && hasAudio && (
+          <button
+            type="button"
+            onClick={() => void toggleSound()}
+            className={cn(
+              'absolute right-3 top-20 z-20 inline-flex min-h-11 items-center gap-2 border-2 border-cream/30 bg-ink/75 px-3 py-2 font-mono text-[0.7rem] font-semibold uppercase tracking-[0.14em] text-cream backdrop-blur-sm transition-colors hover:border-sun hover:text-sun sm:right-5',
+              focusRing,
+            )}
+            aria-label={muted ? 'Activar sonido de la transmisión' : 'Silenciar transmisión'}
+          >
+            {muted ? (
+              <VolumeX className="size-4" aria-hidden="true" />
+            ) : (
+              <Volume2 className="size-4" aria-hidden="true" />
+            )}
+            <span className="hidden sm:inline">{muted ? 'Activar sonido' : 'Silenciar'}</span>
+          </button>
+        )}
+
+        {playBlocked && streamState === 'live' && (
+          <div className="absolute inset-0 z-20 grid place-items-center bg-ink/45 p-6">
+            <GtaButton onClick={() => void resumePlayback()} iconLeft={<RefreshCw />}>
+              Reanudar señal
+            </GtaButton>
+          </div>
+        )}
+
+        {streamState === 'idle' && (
+          <div className="absolute inset-0 grid place-items-center bg-ink p-4 text-center text-cream/70" role="status">
+            La transmisión comenzará cuando alguien juegue.
+          </div>
+        )}
+
+        {streamState === 'connecting' && (
+          <ConnectingOverlay demoMode={demoMode} endpointHost={endpointHost} onExit={onExit} />
+        )}
+
+        {streamState === 'reconnecting' && (
+          <ReconnectingOverlay
+            attempt={attempt}
+            message={errorMessage}
+            onExit={onExit}
+          />
+        )}
+
+        {streamState === 'error' && (
+          <ErrorOverlay
+            code={errorCode}
+            message={errorMessage}
+            endpointHost={endpointHost}
+            onRetry={reconnect}
+            onExit={onExit}
+          />
+        )}
+        {children}
+      </div>
+      {inputEnabled && !inputSuspended && inputMode === 'touch' && (
+        <TouchControls key={turnEpoch} onInput={queueInput} />
       )}
-    </div>
+    </>
   )
 }
 

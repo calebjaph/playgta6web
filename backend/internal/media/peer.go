@@ -15,11 +15,12 @@ import (
 )
 
 type browserPeer struct {
-	session *Session
-	pc      *webrtc.PeerConnection
-	conn    *websocket.Conn
-	owner   bool
-	gate    input.Gate
+	session   *Session
+	pc        *webrtc.PeerConnection
+	conn      *websocket.Conn
+	owner     bool
+	gate      input.Gate
+	inputMode string // guarded by session.mu
 }
 
 type signalMsg struct {
@@ -212,6 +213,10 @@ func (p *browserPeer) onData(dc *webrtc.DataChannel) {
 				return
 			}
 			s.stats.InputOK++
+			switch pad.InputMode {
+			case "desktop", "touch":
+				p.inputMode = pad.InputMode
+			}
 			_ = s.stream.SetController(input.ToController(pad))
 		})
 	case "control":

@@ -416,7 +416,12 @@ components:
           description: Minutes available from the caller's approved payment, or zero.
         priorityEstimate:
           $ref: "#/components/schemas/QueueEstimate"
-        current: {}
+        current:
+          type: [object, 'null']
+          properties:
+            inputMode:
+              enum: [desktop, touch]
+              description: Controls selected by the connected owner of this turn, when reported.
         queue:
           type: array
           items: {}
@@ -435,6 +440,7 @@ components:
       properties:
         t: { const: pad }
         seq: { type: integer, minimum: 0 }
+        inputMode: { enum: [desktop, touch] }
         buttons: { type: integer, minimum: 0 }
         lx: { type: integer }
         ly: { type: integer }

@@ -203,6 +203,15 @@ func (s *Session) Stats() Stats {
 	return out
 }
 
+func (s *Session) InputMode() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed || s.player == nil {
+		return ""
+	}
+	return s.player.inputMode
+}
+
 func (s *Session) requestIDR() {
 	s.mu.Lock()
 	defer s.mu.Unlock()

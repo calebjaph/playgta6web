@@ -77,6 +77,7 @@ export interface TurnState {
   turnMs: number
   epoch: number
   activeId: string | null
+  currentInputMode?: PlayerInputMode
   /** El usuario autenticado es el dueño del turno (aunque el mando esté reconectando). */
   canControl: boolean
   /** El WebSocket de mando del PSRP está operativo en el servidor. */
@@ -121,6 +122,7 @@ export interface QueueTurn {
   deviceId: string
   durationMin: number
   priority: boolean
+  inputMode?: PlayerInputMode
   position: number
   status: string
   endsAt?: string
@@ -135,6 +137,8 @@ export interface StreamStats {
   bitrateMbps: number
   resolution: string
 }
+
+export type PlayerInputMode = 'desktop' | 'touch'
 
 export type InputButton =
   | 'cross'

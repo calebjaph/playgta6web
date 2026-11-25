@@ -52,6 +52,7 @@ export function toTurnState(payload: LobbyPayload, previous?: TurnState | null):
     turnMs: Math.max(1, (current?.durationMin ?? durations[0]) * 60_000),
     epoch: current ? Number.parseInt(current.id.replace(/-/g, '').slice(0, 8), 16) : 0,
     activeId: playing ? current?.userId ?? null : null,
+    currentInputMode: current?.inputMode,
     canControl: current?.status === 'active' && payload.mine?.id === current.id,
     inputReady: current?.status === 'active' && payload.mine?.id === current.id,
     expiredMs: 0,

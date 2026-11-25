@@ -1,6 +1,11 @@
-import type { InputButton } from './types'
+import type { InputButton, PlayerInputMode } from './types'
 
 export type ControlMode = 'onFoot' | 'vehicle'
+
+export const INPUT_MODE_LABEL: Record<PlayerInputMode, string> = {
+  desktop: 'Teclado y ratón',
+  touch: 'Mando táctil',
+}
 
 export const MODE_LABEL: Record<ControlMode, string> = {
   onFoot: 'A pie',

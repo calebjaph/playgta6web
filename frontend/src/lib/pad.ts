@@ -1,4 +1,4 @@
-import type { InputButton, InputMessage } from './types'
+import type { InputButton, InputMessage, PlayerInputMode } from './types'
 
 const BIT: Record<InputButton, number | 'l2' | 'r2'> = {
   cross: 0,
@@ -23,7 +23,7 @@ const BIT: Record<InputButton, number | 'l2' | 'r2'> = {
 
 const axis = (value: number) => Math.max(-32767, Math.min(32767, Math.round(value * 32767)))
 
-/** Acumula el teclado en el estado completo que espera el DataChannel "input". */
+/** Mantiene el estado completo que espera el DataChannel "input". */
 export class PadState {
   private buttons = 0
   private lx = 0
@@ -54,11 +54,12 @@ export class PadState {
     }
   }
 
-  snapshot() {
+  snapshot(inputMode: PlayerInputMode) {
     this.seq = (this.seq + 1) >>> 0
     return JSON.stringify({
       t: 'pad',
       seq: this.seq,
+      inputMode,
       buttons: this.buttons >>> 0,
       lx: this.lx,
       ly: this.ly,

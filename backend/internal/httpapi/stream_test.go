@@ -197,6 +197,13 @@ func TestPublicStreamAcrossPlayerReconnect(t *testing.T) {
 		waitStream(t, func() bool { return session.Stats().InputOK == accepted })
 	}
 	sendPad(owner, "92", 1)
+	if err := owner.pad.SendText(`{"t":"pad","seq":93,"inputMode":"touch","r2":255,"lx":16384}`); err != nil {
+		t.Fatal(err)
+	}
+	waitStream(t, func() bool { return session.Stats().InputOK == 2 })
+	if mode := lobby()["current"].(map[string]any)["inputMode"]; mode != "touch" {
+		t.Fatalf("lobby input mode = %v, want touch", mode)
+	}
 	owner.ws.CloseNow()
 	owner.pc.Close()
 	other.ws.CloseNow()
@@ -207,7 +214,10 @@ func TestPublicStreamAcrossPlayerReconnect(t *testing.T) {
 		t.Fatal("reconnect needs a fresh ticket for the original session")
 	}
 	rejoined := connectStreamPeer(t, ctx, ownerURL(second), true)
-	sendPad(rejoined, "1", 2)
+	sendPad(rejoined, "1", 3)
+	if mode := lobby()["current"].(map[string]any)["inputMode"]; mode != nil {
+		t.Fatalf("lobby input mode for a new peer without metadata = %v, want absent", mode)
+	}
 	expectMedia(t, ctx, driver, 'C', guest, rejoined)
 	if driver.Opened != 1 || driver.Closed != 0 || lobby()["current"].(map[string]any)["endsAt"] != ends {
 		t.Fatal("browser reconnect restarted the turn or the console")

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Eye, Gamepad2, LoaderCircle, Maximize2, Minimize2, WifiOff } from 'lucide-react'
+import { Eye, Gamepad2, LoaderCircle, Maximize2, Minimize2, Monitor, Smartphone, WifiOff } from 'lucide-react'
 import { AccessPanel, type AccessMode } from './components/auth/AccessPanel'
 import { ControlGuide } from './components/game/ControlGuide'
 import { VideoPlayer } from './components/game/VideoPlayer'
@@ -23,13 +23,18 @@ import { GtaButton } from './components/ui/GtaButton'
 import { usePlaySession } from './hooks/usePlaySession'
 import { useTurn } from './hooks/useTurn'
 import { useAuth } from './lib/auth'
-import { focusRing } from './lib/cn'
+import { cn, focusRing } from './lib/cn'
 import { formatClock, formatDollars } from './lib/format'
-import { MODE_LABEL, type ControlMode } from './lib/inputMapping'
-import type { AuthUser, StreamState, StreamStats } from './lib/types'
+import { INPUT_MODE_LABEL, MODE_LABEL, type ControlMode } from './lib/inputMapping'
+import type { AuthUser, PlayerInputMode, StreamState, StreamStats } from './lib/types'
 
 
 const gutter = 'mx-auto w-full max-w-[1650px] px-[clamp(20px,5.5vw,94px)]'
+const touchPointerQuery = '(pointer: coarse)'
+const inputChoices = [
+  { mode: 'desktop', name: 'Computadora', icon: Monitor },
+  { mode: 'touch', name: 'Móvil', icon: Smartphone },
+] as const
 
 function Room({ user }: { user: AuthUser | null }) {
   const { logout, renewSession } = useAuth()
@@ -52,8 +57,11 @@ function Room({ user }: { user: AuthUser | null }) {
   const [priorityOpen, setPriorityOpen] = useState(false)
   const [guideOpen, setGuideOpen] = useState(false)
   const [controlMode, setControlMode] = useState<ControlMode>('onFoot')
+  const [coarsePointer, setCoarsePointer] = useState(() => window.matchMedia(touchPointerQuery).matches)
+  const [inputPreference, setInputPreference] = useState<PlayerInputMode | null>(null)
   const [mouseCaptured, setMouseCaptured] = useState(false)
   const [fullscreen, setFullscreen] = useState(false)
+  const [expanded, setExpanded] = useState(false)
   const [screenError, setScreenError] = useState('')
   const controlSurface = useRef<HTMLDivElement>(null)
 
@@ -61,6 +69,9 @@ function Room({ user }: { user: AuthUser | null }) {
   const ownsTurn = authenticated && isMyTurn
   const hasControl = authenticated && canSendInput
   const canPlay = hasControl && streamState === 'live'
+  const inputMode = inputPreference ?? (coarsePointer ? 'touch' : 'desktop')
+  const activeInputMode = ownsTurn ? inputMode : state?.currentInputMode
+  const gameExpanded = fullscreen || expanded
   const owner = state?.friends.find((friend) => friend.id === state.activeId)
   const nextPlayer = state?.activeId
     ? state.friends.find((friend) => friend.id === state.activeId)?.username
@@ -126,10 +137,36 @@ function Room({ user }: { user: AuthUser | null }) {
   }, [])
 
   useEffect(() => {
-    if (!canPlay && mouseCaptured && document.pointerLockElement === controlSurface.current) {
+    const pointer = window.matchMedia(touchPointerQuery)
+    function updatePointer() {
+      setCoarsePointer(pointer.matches)
+    }
+    pointer.addEventListener('change', updatePointer)
+    return () => pointer.removeEventListener('change', updatePointer)
+  }, [])
+
+  useEffect(() => {
+    if (!expanded) return
+    const previousOverflow = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    function closeOnEscape(event: KeyboardEvent) {
+      if (event.code === 'Escape') {
+        event.preventDefault()
+        setExpanded(false)
+      }
+    }
+    window.addEventListener('keydown', closeOnEscape)
+    return () => {
+      document.body.style.overflow = previousOverflow
+      window.removeEventListener('keydown', closeOnEscape)
+    }
+  }, [expanded])
+
+  useEffect(() => {
+    if ((!canPlay || inputMode === 'touch') && mouseCaptured && document.pointerLockElement === controlSurface.current) {
       document.exitPointerLock()
     }
-  }, [canPlay, mouseCaptured])
+  }, [canPlay, inputMode, mouseCaptured])
 
   function openAccess(mode: AccessMode = 'login') {
     setAccessMode(mode)
@@ -145,7 +182,7 @@ function Room({ user }: { user: AuthUser | null }) {
 
   async function capturePointer() {
     const surface = controlSurface.current
-    if (!canPlay || !surface || document.pointerLockElement === surface) return
+    if (!canPlay || inputMode !== 'desktop' || !surface || document.pointerLockElement === surface) return
     setScreenError('')
     surface.focus({ preventScroll: true })
     try {
@@ -161,8 +198,12 @@ function Room({ user }: { user: AuthUser | null }) {
 
   async function toggleFullscreen() {
     const surface = controlSurface.current
-    if (!surface || !document.fullscreenEnabled) return
+    if (!surface) return
     setScreenError('')
+    if (expanded || !document.fullscreenEnabled) {
+      setExpanded(!expanded)
+      return
+    }
     try {
       if (document.fullscreenElement === surface) {
         await document.exitFullscreen()
@@ -170,11 +211,12 @@ function Room({ user }: { user: AuthUser | null }) {
         await surface.requestFullscreen()
       }
     } catch {
-      setScreenError('El navegador bloqueó la pantalla completa.')
+      if (inputMode === 'touch' && !document.fullscreenElement) setExpanded(true)
+      else setScreenError('El navegador bloqueó la pantalla completa.')
     }
   }
 
-  const fullscreenLabel = fullscreen ? 'Salir de pantalla completa' : 'Pantalla completa'
+  const fullscreenLabel = gameExpanded ? 'Salir de pantalla completa' : 'Pantalla completa'
 
   return (
     <main className="relative min-h-dvh overflow-x-hidden">
@@ -195,7 +237,7 @@ function Room({ user }: { user: AuthUser | null }) {
         <HeroLive streamState={streamState} publicView={publicView} />
 
         <div className="grid items-start gap-5 pb-4 lg:grid-cols-[minmax(0,1fr)_minmax(250px,26%)] xl:gap-7">
-          <section id="sala" className="panel-card scroll-mt-6 overflow-hidden" aria-label="Transmisión de PS5">
+          <section id="sala" className="stream-panel panel-card scroll-mt-6 overflow-hidden" data-expanded={expanded} aria-label="Transmisión de PS5">
             <PlayerHud
               connected={connected}
               authenticated={authenticated}
@@ -210,17 +252,18 @@ function Room({ user }: { user: AuthUser | null }) {
 
             <div
               ref={controlSurface}
-              className={`game-screen relative aspect-video w-full bg-ink [&:fullscreen]:size-full [&:fullscreen]:aspect-auto ${focusRing}`}
+              className={`game-screen relative flex w-full flex-col bg-ink [&:fullscreen]:size-full ${focusRing}`}
+              data-expanded={expanded}
               role="group"
               aria-label="Área de juego"
-              tabIndex={canPlay ? 0 : undefined}
+              tabIndex={canPlay && inputMode === 'desktop' ? 0 : undefined}
               onClick={(event) => {
                 if (event.defaultPrevented || (event.target instanceof Element && event.target.closest('button, a, [role="button"]'))) return
                 void capturePointer()
               }}
               onKeyDown={(event) => {
                 if (event.code !== 'Enter' || !event.altKey || event.ctrlKey || event.metaKey || event.repeat) return
-                if (!document.fullscreenEnabled) return
+                if (!document.fullscreenEnabled && !expanded && inputMode !== 'touch') return
                 event.preventDefault()
                 void toggleFullscreen()
               }}
@@ -228,7 +271,8 @@ function Room({ user }: { user: AuthUser | null }) {
               <VideoPlayer
                 title="GTA 6"
                 isMyTurn={hasControl}
-                inputSuspended={guideOpen}
+                inputSuspended={guideOpen || priorityOpen}
+                inputMode={inputMode}
                 controlMode={controlMode}
                 controlSurface={controlSurface}
                 onToggleControlMode={toggleControlMode}
@@ -236,41 +280,42 @@ function Room({ user }: { user: AuthUser | null }) {
                 openLink={play.openLink}
                 onStateChange={setStreamState}
                 onStats={setStats}
-              />
+              >
+                {streamState === 'live' && connected && state?.phase === 'running' && !ownsTurn && (
+                  <div className="pointer-events-none absolute left-3 top-3 z-20 inline-flex items-center gap-2 border border-ink bg-sun px-3 py-1.5 font-sans text-[0.6rem] font-bold uppercase tracking-[0.14em] text-ink shadow-hard">
+                    <Eye className="size-3.5" aria-hidden="true" />
+                    {authenticated ? 'Modo espectador' : 'Vista pública'}
+                  </div>
+                )}
 
-              {streamState === 'live' && connected && state?.phase === 'running' && !ownsTurn && (
-                <div className="pointer-events-none absolute left-3 top-3 z-20 inline-flex items-center gap-2 border border-ink bg-sun px-3 py-1.5 font-sans text-[0.6rem] font-bold uppercase tracking-[0.14em] text-ink shadow-hard">
-                  <Eye className="size-3.5" aria-hidden="true" />
-                  {authenticated ? 'Modo espectador' : 'Vista pública'}
-                </div>
-              )}
+                {streamState === 'live' && owner && state?.phase === 'running' && (
+                  <div className="pointer-events-none absolute left-3 top-12 z-20 flex max-w-[calc(100%_-_4.5rem)] flex-wrap items-center gap-x-2 gap-y-1 border border-cream/20 bg-ink/80 px-2.5 py-1.5 text-[0.6rem] font-bold text-cream backdrop-blur-md sm:top-14">
+                    <span className="size-1.5 bg-pink motion-safe:animate-live-pulse" aria-hidden="true" />
+                    Ahora juega {owner.username}
+                    {activeInputMode && <span className="text-turquoise">{INPUT_MODE_LABEL[activeInputMode]}</span>}
+                  </div>
+                )}
 
-              {streamState === 'live' && owner && state?.phase === 'running' && (
-                <div className="pointer-events-none absolute bottom-3 left-3 z-20 hidden items-center gap-2 border border-cream/20 bg-ink/70 px-3 py-1.5 font-sans text-[0.6rem] font-bold uppercase tracking-[0.12em] text-cream backdrop-blur-md sm:flex">
-                  <span className="size-1.5 bg-pink motion-safe:animate-live-pulse" aria-hidden="true" />
-                  Ahora juega {owner.username}
-                </div>
-              )}
+                <EndOfTurnOverlay show={showExpired} nextPlayer={nextPlayer} expiredPlayer={expiredPlayer} />
 
-              <EndOfTurnOverlay show={showExpired} nextPlayer={nextPlayer} expiredPlayer={expiredPlayer} />
-
-              {document.fullscreenEnabled && !mouseCaptured && (
-                <button
-                  type="button"
-                  aria-label={fullscreenLabel}
-                  aria-keyshortcuts="Alt+Enter"
-                  title={`${fullscreenLabel} (Alt+Enter)`}
-                  onClick={() => void toggleFullscreen()}
-                  className={`absolute right-3 top-3 z-30 grid size-10 place-items-center border border-cream/35 bg-ink/80 text-cream hover:border-turquoise hover:text-turquoise ${focusRing}`}
-                >
-                  {fullscreen ? <Minimize2 className="size-5" aria-hidden="true" /> : <Maximize2 className="size-5" aria-hidden="true" />}
-                </button>
-              )}
-              {(screenError || (fullscreen && canPlay && !mouseCaptured)) && (
-                <p role="status" className="pointer-events-none absolute bottom-3 right-3 z-30 bg-ink/90 px-2.5 py-1.5 text-xs text-cream">
-                  {screenError || 'Haz clic en el vídeo para capturar el ratón'}
-                </p>
-              )}
+                {(document.fullscreenEnabled || inputMode === 'touch' || expanded) && !mouseCaptured && (
+                  <button
+                    type="button"
+                    aria-label={fullscreenLabel}
+                    aria-keyshortcuts={inputMode === 'desktop' ? 'Alt+Enter' : undefined}
+                    title={inputMode === 'desktop' ? `${fullscreenLabel} (Alt+Enter)` : fullscreenLabel}
+                    onClick={() => void toggleFullscreen()}
+                    className={`absolute right-3 top-3 z-30 grid size-10 place-items-center border border-cream/35 bg-ink/80 text-cream hover:border-turquoise hover:text-turquoise ${focusRing}`}
+                  >
+                    {gameExpanded ? <Minimize2 className="size-5" aria-hidden="true" /> : <Maximize2 className="size-5" aria-hidden="true" />}
+                  </button>
+                )}
+                {(screenError || (gameExpanded && canPlay && inputMode === 'desktop' && !mouseCaptured)) && (
+                  <p role="status" className="pointer-events-none absolute bottom-3 right-3 z-30 bg-ink/90 px-2.5 py-1.5 text-xs text-cream">
+                    {screenError || 'Haz clic en el vídeo para capturar el ratón'}
+                  </p>
+                )}
+              </VideoPlayer>
             </div>
 
             {authenticated && state && (
@@ -283,7 +328,33 @@ function Room({ user }: { user: AuthUser | null }) {
             )}
 
             <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-cream/10 px-4 py-3 text-sm">
-              {authenticated && (ownsTurn ? (
+              <div role="group" aria-label="Tipo de controles" className="inline-flex items-center gap-1">
+                {inputChoices.map(({ mode, name, icon: Icon }) => (
+                  <button
+                    key={mode}
+                    type="button"
+                    title={INPUT_MODE_LABEL[mode]}
+                    aria-pressed={inputMode === mode}
+                    onClick={() => {
+                      setInputPreference(mode)
+                      setScreenError('')
+                    }}
+                    className={cn(
+                      'inline-flex min-h-10 items-center gap-1.5 border px-2.5 text-xs font-bold',
+                      inputMode === mode ? 'border-turquoise bg-turquoise/10 text-turquoise' : 'border-cream/20 text-cream/65 hover:text-cream',
+                      focusRing,
+                    )}
+                  >
+                    <Icon className="size-3.5" aria-hidden="true" /> {name}
+                  </button>
+                ))}
+              </div>
+              {ownsTurn && hasControl && inputMode === 'touch' && (
+                <span className="text-xs text-cream/70">
+                  {canPlay ? 'Para jugar en horizontal, amplía el vídeo.' : 'Preparando el mando táctil…'}
+                </span>
+              )}
+              {ownsTurn && hasControl && inputMode === 'desktop' && (
                 <>
                   <button
                     type="button"
@@ -293,47 +364,43 @@ function Room({ user }: { user: AuthUser | null }) {
                     }}
                     disabled={!canPlay}
                     aria-pressed={mouseCaptured}
-                    className={[
+                    className={cn(
                       'border border-turquoise px-3 py-1.5 font-sans text-[0.62rem] font-bold uppercase tracking-[0.12em] text-turquoise transition-colors hover:bg-turquoise hover:text-ink disabled:cursor-not-allowed disabled:border-cream/15 disabled:text-cream/40 disabled:hover:bg-transparent disabled:hover:text-cream/40',
                       focusRing,
-                    ].join(' ')}
+                    )}
                   >
                     {mouseCaptured ? 'Liberar ratón' : 'Capturar ratón'}
                   </button>
-                  {hasControl ? (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          toggleControlMode()
-                          controlSurface.current?.focus({ preventScroll: true })
-                        }}
-                        disabled={!canPlay}
-                        aria-label={`Cambiar modo de controles. Modo actual: ${MODE_LABEL[controlMode]}`}
-                        title="Cambiar entre A pie y Vehículo"
-                        className={`inline-flex items-center gap-2 border border-cream/35 px-3 py-1.5 text-xs font-bold text-cream hover:border-turquoise disabled:opacity-45 ${focusRing}`}
-                      >
-                        {MODE_LABEL[controlMode]} <kbd className="text-turquoise">B</kbd>
-                      </button>
-                      <span className="text-xs text-cream/70">
-                        {mouseCaptured
-                          ? 'Esc libera el ratón'
-                          : 'Haz clic en el vídeo para capturar el ratón'}
-                      </span>
-                    </>
-                  ) : (
-                    <span className="inline-flex items-center gap-2 text-xs text-pink">
-                      <WifiOff className="size-3.5" aria-hidden="true" />
-                      Canal de mando PSRP no disponible. El control se activará al reconectar.
-                    </span>
-                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      toggleControlMode()
+                      controlSurface.current?.focus({ preventScroll: true })
+                    }}
+                    disabled={!canPlay}
+                    aria-label={`Cambiar modo de controles. Modo actual: ${MODE_LABEL[controlMode]}`}
+                    title="Cambiar entre A pie y Vehículo"
+                    className={`inline-flex items-center gap-2 border border-cream/35 px-3 py-1.5 text-xs font-bold text-cream hover:border-turquoise disabled:opacity-45 ${focusRing}`}
+                  >
+                    {MODE_LABEL[controlMode]} <kbd className="text-turquoise">B</kbd>
+                  </button>
+                  <span className="text-xs text-cream/70">
+                    {mouseCaptured ? 'Esc libera el ratón' : 'Haz clic en el vídeo para capturar el ratón'}
+                  </span>
                 </>
-              ) : (
+              )}
+              {ownsTurn && !hasControl && (
+                <span className="inline-flex items-center gap-2 text-xs text-pink">
+                  <WifiOff className="size-3.5" aria-hidden="true" />
+                  Canal de mando PSRP no disponible. El control se activará al reconectar.
+                </span>
+              )}
+              {authenticated && !ownsTurn && (
                 <span className="inline-flex items-center gap-2 text-xs text-cream/50">
                   <Eye className="size-3.5 text-sun" aria-hidden="true" />
                   Modo espectador · El mando se activa cuando empieza tu turno.
                 </span>
-              ))}
+              )}
               <GtaButton
                 size="sm"
                 variant="ghost"
@@ -344,7 +411,7 @@ function Room({ user }: { user: AuthUser | null }) {
                   setGuideOpen(true)
                 }}
               >
-                Guía de controles
+                {inputMode === 'touch' ? 'Guía de teclado' : 'Guía de controles'}
               </GtaButton>
             </div>
           </section>
