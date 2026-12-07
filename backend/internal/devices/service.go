@@ -140,21 +140,34 @@ func (s *Service) Wake(ctx context.Context, id uuid.UUID) error {
 }
 
 func (s *Service) Delete(ctx context.Context, id uuid.UUID) error {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+
+	// Lock the row so an enqueue cannot slip in between the live-turn check
+	// and the delete. Enqueue takes the same lock before reading the status.
+	var locked uuid.UUID
+	err = tx.QueryRow(ctx, `SELECT id FROM devices WHERE id = $1 FOR UPDATE`, id).Scan(&locked)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return turnengine.NewError(turnengine.CodeNotFound)
+	}
+	if err != nil {
+		return err
+	}
+
 	var live int
-	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM turns WHERE device_id = $1 AND status IN ('queued','ready','connecting','active')`, id).Scan(&live); err != nil {
+	if err := tx.QueryRow(ctx, `SELECT count(*) FROM turns WHERE device_id = $1 AND status IN ('queued','ready','connecting','active')`, id).Scan(&live); err != nil {
 		return err
 	}
 	if live > 0 {
 		return turnengine.NewError(turnengine.CodeDeviceBusy)
 	}
-	tag, err := s.pool.Exec(ctx, `DELETE FROM devices WHERE id = $1`, id)
-	if err != nil {
+	if _, err := tx.Exec(ctx, `DELETE FROM devices WHERE id = $1`, id); err != nil {
 		return err
 	}
-	if tag.RowsAffected() == 0 {
-		return turnengine.NewError(turnengine.CodeNotFound)
-	}
-	return nil
+	return tx.Commit(ctx)
 }
 
 // Secrets decrypts the registration blob for a streaming or wake call.

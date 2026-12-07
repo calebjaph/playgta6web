@@ -325,6 +325,57 @@ func TestPriorityPassQueue(t *testing.T) {
 	}
 }
 
+func TestForgetDeviceKeepsHistory(t *testing.T) {
+	_, srv := testApp(t)
+	postJSON(t, srv, "", "/api/v1/admin/users", map[string]any{
+		"username": "ada", "password": "password-ok-1", "role": "admin",
+	}, http.StatusCreated)
+	admin := login(t, srv, "ada", "password-ok-1")
+	dev := postJSON(t, srv, admin, "/api/v1/devices/register", map[string]any{
+		"host": "10.0.0.8", "pin": "12345678", "psnAccountId": "AQIDBAUGBwg=",
+	}, http.StatusCreated)
+	deviceID := uuid.MustParse(dev["id"].(string))
+
+	var userID uuid.UUID
+	if err := pool.QueryRow(context.Background(), `SELECT id FROM users WHERE username = 'ada'`).Scan(&userID); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO turns (user_id, device_id, duration_min, status, queued_at, started_at, ended_at)
+		VALUES ($1, $2, 15, 'finished', now(), now(), now())`, userID, deviceID); err != nil {
+		t.Fatal(err)
+	}
+	var liveID uuid.UUID
+	if err := pool.QueryRow(ctx, `
+		INSERT INTO turns (user_id, device_id, duration_min, status, queued_at)
+		VALUES ($1, $2, 15, 'queued', now()) RETURNING id`, userID, deviceID).Scan(&liveID); err != nil {
+		t.Fatal(err)
+	}
+
+	busy := requestJSON(t, srv, admin, http.MethodDelete, "/api/v1/devices/"+deviceID.String(), nil, http.StatusConflict)
+	if busy["code"] != "DEVICE_BUSY" {
+		t.Fatalf("live turn %#v", busy)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE turns SET status = 'cancelled', ended_at = now() WHERE id = $1`, liveID); err != nil {
+		t.Fatal(err)
+	}
+
+	requestJSON(t, srv, admin, http.MethodDelete, "/api/v1/devices/"+deviceID.String(), nil, http.StatusNoContent)
+
+	var orphans int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM turns WHERE device_id IS NULL`).Scan(&orphans); err != nil {
+		t.Fatal(err)
+	}
+	if orphans != 2 {
+		t.Fatalf("turn history device references: %d", orphans)
+	}
+
+	postJSON(t, srv, admin, "/api/v1/devices/register", map[string]any{
+		"host": "10.0.0.9", "pin": "12345678", "psnAccountId": "AQIDBAUGBwg=",
+	}, http.StatusCreated)
+}
+
 func TestOpenAPIRoutes(t *testing.T) {
 	app, _ := testApp(t)
 	spec, err := os.ReadFile("../../api/openapi.yaml")

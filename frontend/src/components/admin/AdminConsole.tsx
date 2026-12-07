@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { request } from '../../lib/api'
+import { ApiError, request } from '../../lib/api'
 import { GtaButton } from '../ui/GtaButton'
 
 interface ConsoleDevice {
@@ -97,7 +97,11 @@ export function AdminConsole({ token }: { token: string }) {
       setNotice('Consola olvidada. Puedes emparejar otra.')
       await load()
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'No se pudo olvidar la consola.')
+      setError(
+        cause instanceof ApiError && cause.code === 'DEVICE_BUSY'
+          ? 'Hay un turno en curso o en cola. Expulsa al jugador o salta los turnos pendientes y vuelve a intentar.'
+          : cause instanceof Error ? cause.message : 'No se pudo olvidar la consola.',
+      )
     } finally {
       setBusy(false)
     }

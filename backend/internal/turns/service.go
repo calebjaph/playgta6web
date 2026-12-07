@@ -144,7 +144,10 @@ func (s *Service) Enqueue(ctx context.Context, userID uuid.UUID, username, role 
 	}
 	err := s.withDevice(ctx, deviceID, func(tx pgx.Tx, st *turnengine.State) ([]turnengine.Effect, error) {
 		var status string
-		if err := tx.QueryRow(ctx, `SELECT status FROM devices WHERE id = $1`, deviceID).Scan(&status); err != nil {
+		if err := tx.QueryRow(ctx, `SELECT status FROM devices WHERE id = $1 FOR UPDATE`, deviceID).Scan(&status); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return nil, turnengine.NewError(turnengine.CodeNotFound)
+			}
 			return nil, err
 		}
 		if status == "off" {

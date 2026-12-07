@@ -127,6 +127,8 @@ paths:
         - $ref: "#/components/parameters/id"
       responses:
         "204": { description: deleted }
+        "404": { description: console not found }
+        "409": { description: a live turn still uses the console }
   /api/v1/queue:
     get:
       summary: Queue snapshot
